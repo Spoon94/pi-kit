@@ -60,14 +60,15 @@ export function layoutRows(
   const rows: string[] = [head];
   let used = 1;
 
-  // Layout budget: head + content, with two tail slots reserved when parked tasks exist
-  // (one fold line, one overflow line). in_progress always comes first.
-  const hasParked = parked.length > 0;
-  const tail = hasParked ? 2 : 1;
-  const room = Math.max(1, budget - tail);
+  // Layout budget: head + in_progress + pending + done summary, then parked expansion, then one
+  // merged fold/overflow row. The done summary is reserved before parked so it can never be pushed
+  // out, and a folded batch of parked is counted exactly once (§26.5).
+  const doneReserve = sum.done > 0 ? 1 : 0;
+  const room = Math.max(1, budget - 1);                     // one tail slot for the merged row
+  const contentRoom = Math.max(1, room - doneReserve);
 
   for (const t of inflight) {
-    if (used >= room) break;
+    if (used >= contentRoom) break;
     const running = jobs.all().find((j) => j.taskId === t.id && j.status === "running");
     const elapsed = running ? ` · ✶ ${formatElapsedCoarse(now - running.startedAt, cfg.elapsedGranularityMs)}` : "";
     const retry = running ? ` · ↻ retry ${running.attempt}/${1 + cfg.retries}` : "";
@@ -76,18 +77,26 @@ export function layoutRows(
   }
   let shownPending = 0;
   for (const t of pending) {
-    if (used >= room) break;
+    if (used >= contentRoom) break;
     const dep = t.blockedBy?.length ? `  ⛓ ${t.blockedBy.map((d) => `#${d}`).join(",")}` : "";
     rows.push(`├─ ○ #${t.id} ${sanitizeTerminalText(t.subject)}${dep}`);
     used++;
     shownPending++;
   }
   const hiddenPending = pending.length - shownPending;
-  const doneReserve = sum.done > 0 && used < room ? 1 : 0;
+
+  const summaryParts = [
+    `${sum.done} done`,
+    sum.evidenceRolled ? "⚠ evidence rolled" : (sum.allExit0 ? "all exit 0" : "nonzero exit"),
+  ];
+  if (sum.fpUnknown) summaryParts.push(`⚠ ${sum.fpUnknown} with fp:?`);
+  if (sum.reverified) summaryParts.push(`↺ ${sum.reverified} reverified`);
+  if (sum.verifyChanged) summaryParts.push(`${sum.verifyChanged} verify changed`);
+  if (sum.done > 0 && used < room) { rows.push(`├─ ✓ ${summaryParts.join(" · ")}`); used++; }
 
   const parkedRows: string[] = [];
   const foldedList: Task[] = [];
-  let avail = room - used - doneReserve;
+  let avail = room - used;
   for (const t of parked) {
     if (avail >= 2) {
       parkedRows.push(`├─ ⚠ #${t.id} ${sanitizeTerminalText(t.subject)}  parked`);
@@ -98,29 +107,17 @@ export function layoutRows(
     }
   }
   rows.push(...parkedRows);
-  if (foldedList.length > 0) {
-    // Collapsed parked keep the count, the newest id and its reason on one line.
-    const pick = foldedList[0];                               // parked is newest-first
-    rows.push(`├─ ⚠ ${foldedList.length} parked · newest #${pick.id} ${sanitizeTerminalText(pick.park?.reason ?? "")}`);
+
+  if (foldedList.length > 0 || hiddenPending > 0) {
+    const bits: string[] = [];
+    if (foldedList.length > 0) {
+      const pick = foldedList[0];                            // parked is newest-first
+      bits.push(`⚠ ${foldedList.length} parked · newest #${pick.id} ${sanitizeTerminalText(pick.park?.reason ?? "")}`);
+    }
+    if (hiddenPending > 0) bits.push(`+${hiddenPending} pending`);
+    rows.push(`└─ ${bits.join(" · ")}（/todos）`);
   }
   const folded = foldedList.length;
-  used = rows.length;
-
-  const summaryParts = [
-    `${sum.done} done`,
-    sum.evidenceRolled ? "⚠ evidence rolled" : (sum.allExit0 ? "all exit 0" : "nonzero exit"),
-  ];
-  if (sum.fpUnknown) summaryParts.push(`⚠ ${sum.fpUnknown} with fp:?`);
-  if (sum.reverified) summaryParts.push(`↺ ${sum.reverified} reverified`);
-  if (sum.verifyChanged) summaryParts.push(`${sum.verifyChanged} verify changed`);
-  if (sum.done > 0 && doneReserve) { rows.push(`├─ ✓ ${summaryParts.join(" · ")}`); used++; }
-
-  if (hiddenPending > 0 || folded > 0) {
-    const parts: string[] = [];
-    if (hiddenPending > 0) parts.push(`+${hiddenPending} pending`);
-    if (folded > 0) parts.push(`+${folded} parked`);
-    rows.push(`└─ ${parts.join(" · ")} (/todos)`);
-  }
 
   if (rows.length > 1) rows[rows.length - 1] = rows[rows.length - 1].replace("├─", "└─");
   return { rows: rows.map((r) => truncateToWidth(sanitizeTerminalText(r), width)), hiddenParked: folded };

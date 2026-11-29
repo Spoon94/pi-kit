@@ -450,3 +450,8 @@ it("bg_run rejects parked tasks and refuses a job already bound elsewhere", asyn
   expect(dup.isError).toBe(true);
   expect(killed).toEqual(["bg_dup"]);
 });
+
+it("bg_list reports an empty store explicitly", async () => {
+  const r = await createBgListTool(toolDeps(emptyBoard())).execute({});
+  expect(r.content[0].text).toBe("No background jobs");
+});

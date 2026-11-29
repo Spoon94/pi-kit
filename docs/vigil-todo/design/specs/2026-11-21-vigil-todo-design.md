@@ -1760,9 +1760,9 @@ A board with 3 completed + 5 parked + 1 running + 2 pending rendered as: head, d
 
 | # | Rule |
 |---|---|
-| 1 | Order: head → in_progress/running (never below the fold) → pending → parked → done summary → overflow summary. |
+| 1 | Order: head → in_progress/running (never below the fold) → pending → done summary → parked expansion → one merged fold/overflow row. The done summary is reserved before parked so it cannot be pushed out. |
 | 2 | Parked expansion is budget-driven, not unconditional: spare rows expand parked newest-id-first (two rows each, reason visible); the remainder folds into one line `⚠ <N> parked · newest #<id> <reason>` (reason sanitized). |
-| 3 | When the budget cannot show everything, the last row is `└─ +<a> pending · +<b> parked (/todos)` (one side omitted when zero) — it always names where to see the full list. |
+| 3 | When the budget cannot show everything, **one** merged last row carries the collapsed parked batch and the hidden pending count: `⚠ <a> parked · newest #<id> <reason> · +<b> pending（/todos）`; with only folded parked `⚠ <a> parked · newest #<id> <reason>（/todos）`; with only hidden pending `+<b> pending（/todos）`. A folded batch of parked is counted exactly once in the panel (the head badge aside). |
 | 4 | `DEFAULTS.maxWidgetLines` is **9** (plus the trailing blank row = 10, exactly pi's cap); values above 9 remain allowed but are truncated by the host, and the docs say so. |
 | 5 | `panelStamp` / `samePanelStamp`, `renderStatus`, `truncateToWidth`, `sanitizeTerminalText`, `composeWake`, collapsed and empty-board semantics are unchanged. |
 | 6 | Layout cost stays linear: one pass over tasks for the three groups, one sort of parked; no timer and no I/O. |
@@ -1779,4 +1779,10 @@ A board with 3 completed + 5 parked + 1 running + 2 pending rendered as: head, d
 | F176 | Mixed board | in_progress index < pending < parked < done summary |
 | F177 | Empty / all-deleted board | Still returns `[]` |
 | F178 | Existing F157–F164 | Unchanged (stamp, coarse elapsed, collapse) |
+| F179 | Folded parked present | The parked count appears in exactly one summary row; `+N parked` never coexists with `N parked` |
+| F180 | Crowded board with a done task | `✓ N done` and its `all exit 0` / failure text stay visible |
+| F181 | Folded parked + hidden pending | One tail row carries `parked`, `newest #`, `pending` and `/todos` |
+| F182 | Only pending hidden | Tail row is `+N pending（/todos）` with no parked part |
+| F183 | Only parked folded | Tail row has the parked count, newest id, reason and `/todos` |
+| F184 | Round-1 cases | F171–F178 still pass; `panelStamp` untouched |
 | F171b | Perf | 200 tasks (80 parked) + 10 jobs: renderPanel median < 1 ms |

@@ -135,3 +135,7 @@ it("an empty label falls back to a trimmed command prefix", () => {
     takeChild(r.job.id);
   }
 });
+
+it("readStartStamp degrades to undefined when ps cannot resolve the pid", () => {
+  expect(readStartStamp(-1)).toBeUndefined();
+});

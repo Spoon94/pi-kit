@@ -142,7 +142,7 @@ it("§26 F171-F178 all appear in test text (panel priority)", () => {
   const spec = readFileSync(join(ROOT, "docs/vigil-todo/design/specs/2026-11-21-vigil-todo-design.md"), "utf8");
   const section = spec.slice(spec.indexOf("### 26.4"));
   const ids = extractFIds(section);
-  expect(ids.filter((n) => n >= 171)).toEqual([171, 172, 173, 174, 175, 176, 177, 178]);
+  expect(ids.filter((n) => n >= 171)).toEqual([171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184]);
   const corpus = walk(join(ROOT, "tests")).map((f) => readFileSync(f, "utf8")).join("\n");
   expect(missingFIds(section, corpus)).toEqual([]);
 });

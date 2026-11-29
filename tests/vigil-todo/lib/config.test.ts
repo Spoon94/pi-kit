@@ -134,3 +134,16 @@ it("the max column in docs/vigil-todo/configuration.md matches CONFIG_KEYS exact
     else expect(maxCell, key).toContain(String(meta.max));
   }
 });
+
+it("F197 breathing config: defaults, bounds and enum fallback", async () => {
+  const { resolveConfig, DEFAULTS } = await import("../../../src/vigil-todo/lib/config.js");
+  expect(DEFAULTS.breathingLight).toBe("spin");
+  expect(DEFAULTS.breathingMs).toBe(200);
+  expect(resolveConfig({}).breathingLight).toBe("spin");
+  expect(resolveConfig({ file: { breathingLight: "off" } }).breathingLight).toBe("off");
+  expect(resolveConfig({ file: { breathingLight: "pulse" } }).breathingLight).toBe("spin");
+  expect(resolveConfig({ file: { breathingMs: 99 } }).breathingMs).toBe(200);
+  expect(resolveConfig({ file: { breathingMs: 2001 } }).breathingMs).toBe(200);
+  expect(resolveConfig({ file: { breathingMs: 100 } }).breathingMs).toBe(100);
+  expect(resolveConfig({ file: { breathingMs: 2000 } }).breathingMs).toBe(2000);
+});

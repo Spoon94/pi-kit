@@ -1796,3 +1796,39 @@ A board with 3 completed + 5 parked + 1 running + 2 pending rendered as: head, d
 | F190 | Empty / missing park reason | `newest #3（/todos）` with no stray space |
 | F191 | Regression | F171–F184 unchanged (only the round-2 order note applies) |
 | F171b | Perf | 200 tasks (80 parked) + 10 jobs: renderPanel median < 1 ms |
+
+---
+
+## 27. Breathing light: animated running indicator without flicker
+
+### 27.1 Motivation
+
+The running row shows a static `◐`. A per-frame `setWidget(string[])` would re-create pi's widget tree every frame (the flicker fixed in §24, amplified 5×). pi's own loader shows the correct shape: a stable component that owns an interval and calls `ui.requestRender()`.
+
+### 27.2 Why not `setWidget(string[])`
+
+`setExtensionWidget` disposes and rebuilds the component tree for array content. At 200 ms per frame that is five rebuilds per second per repaint. The `setWidget(key, factory)` overload keeps one component instance for the widget's lifetime.
+
+### 27.3 Component design
+
+| # | Rule |
+|---|---|
+| 1 | `src/vigil-todo/ui/breathing.ts` exports `createBreathingWidget({board, jobs, cfg})` returning a stable component plus a factory for `ctx.ui.setWidget`. |
+| 2 | `render(width)` recomputes rows through the existing `renderPanel` (no duplicated layout) and replaces `◐` with the current braille frame (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`) **only on rows that contain the running icon**. |
+| 3 | A single `setInterval(breathingMs)` exists only while a job is running; when the last running job disappears the interval is cleared on the next `invalidate()`/`render()`. |
+| 4 | `dispose()` clears the interval and is idempotent. The extension disposes on collapse, empty board, session switch and shutdown. |
+| 5 | `refreshOverlay` calls `setWidget` only to register the factory (or to unmount); subsequent board changes call `invalidate()` and keep the `panelStamp` gate. `off` keeps the previous static diff path byte-for-byte. |
+| 6 | Config: `breathingLight: "spin" | "off"` (default `spin`), `breathingMs` int 100..2000 (default 200). Invalid values fall back. No timer exists with `off` or without running jobs. |
+
+### 27.4 Acceptance cases
+
+| # | Case | Expectation |
+|---|---|---|
+| F192 | Running job, ≥5 frames | `setWidget` count does not grow after registration; frames advance |
+| F193 | Frame cycling | Running row icon cycles through the frames; non-running rows unchanged |
+| F194 | No running job / running ends | No interval; running disappearing clears it |
+| F195 | Dispose (collapse/empty/shutdown) | Timers return to baseline; repeated dispose is safe |
+| F196 | `breathingLight: "off"` | Output identical to the static render, no interval |
+| F197 | Config validation | `breathingMs` out of range → default; unknown `breathingLight` → `spin` |
+| F198 | Regression | F157–F191 unchanged |
+| F199 | Perf | A frame with 200 tasks (80 parked) renders in < 1 ms |

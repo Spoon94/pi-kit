@@ -1,0 +1,93 @@
+import type { BoardState } from "../board/types.js";
+import type { JobStore } from "../jobs/store.js";
+import type { VigilConfig } from "../lib/config.js";
+import { renderPanel } from "./panel.js";
+
+/** Braille spinner frames (identical to pi-tui's loader default). */
+export const SPIN_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
+
+export interface BreathingHost {
+  requestRender(): void;
+}
+
+export interface BreathingComponent {
+  render(width: number): string[];
+  invalidate(): void;
+  dispose(): void;
+}
+
+export function anyRunning(jobs: JobStore): boolean {
+  return jobs.all().some((j) => j.status === "running");
+}
+
+/** Replace the running-row icon only; every other row is byte-identical. */
+export function applyFrame(rows: string[], icon: string, active: boolean): string[] {
+  if (!active) return rows;
+  return rows.map((row) => (row.includes("◐") ? row.replace("◐", icon) : row));
+}
+
+/**
+ * Spinner widget (§27): the component instance is stable (registered once via a widget factory),
+ * renders the live panel on demand, and owns a single interval that exists only while a job runs.
+ */
+export function createBreathingWidget(input: {
+  board(): BoardState;
+  jobs: JobStore;
+  cfg(): VigilConfig;
+}) {
+  let host: BreathingHost | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let frame = 0;
+
+  const spinning = (): boolean => input.cfg().breathingLight === "spin" && anyRunning(input.jobs);
+
+  const stop = (): void => {
+    if (timer !== undefined) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+  };
+
+  const sync = (): void => {
+    const ms = Math.max(100, input.cfg().breathingMs);
+    if (spinning()) {
+      if (timer === undefined) {
+        timer = setInterval(() => {
+          frame = (frame + 1) % SPIN_FRAMES.length;
+          host?.requestRender();
+        }, ms);
+      }
+    } else {
+      stop();
+    }
+  };
+
+  const component: BreathingComponent = {
+    render(width: number): string[] {
+      const active = spinning();
+      if (!active) stop();
+      return applyFrame(renderPanel(input.board(), input.jobs, input.cfg(), width), SPIN_FRAMES[frame], active);
+    },
+    invalidate(): void {
+      sync();
+      host?.requestRender();
+    },
+    dispose(): void {
+      stop();
+    },
+  };
+
+  return {
+    /** Widget factory handed to `ctx.ui.setWidget` — pi keeps this component instead of rebuilding. */
+    factory: (tui: BreathingHost): BreathingComponent => {
+      host = tui;
+      sync();
+      return component;
+    },
+    component,
+    invalidate: (): void => component.invalidate(),
+    dispose: (): void => component.dispose(),
+    frame: (): number => frame,
+    active: spinning,
+  };
+}

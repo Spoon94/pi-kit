@@ -1760,9 +1760,12 @@ A board with 3 completed + 5 parked + 1 running + 2 pending rendered as: head, d
 
 | # | Rule |
 |---|---|
-| 1 | Order: head → in_progress/running (never below the fold) → pending → done summary → parked expansion → one merged fold/overflow row. The done summary is reserved before parked so it cannot be pushed out. |
+| 1 | Order: head → in_progress/running → pending → done summary → parked expansion → one merged fold/overflow row. The running rows are allocated **first and are never squeezed** by a fixed reservation; head + at least one running row always survive. |
+| 1b | When the budget is tiny, the done summary yields before the running rows and before the merged tail; the head's `done/total` counter still reports completion. Overflowing in_progress rows are counted in the merged row (`+N in_progress`). |
 | 2 | Parked expansion is budget-driven, not unconditional: spare rows expand parked newest-id-first (two rows each, reason visible); the remainder folds into one line `⚠ <N> parked · newest #<id> <reason>` (reason sanitized). |
-| 3 | When the budget cannot show everything, **one** merged last row carries the collapsed parked batch and the hidden pending count: `⚠ <a> parked · newest #<id> <reason> · +<b> pending（/todos）`; with only folded parked `⚠ <a> parked · newest #<id> <reason>（/todos）`; with only hidden pending `+<b> pending（/todos）`. A folded batch of parked is counted exactly once in the panel (the head badge aside). |
+| 3 | The merged row is body + fixed suffix `（/todos）`; the suffix never takes part in truncation (the body is cut to `width - suffix width` first), so the guidance is readable at any terminal width. |
+| 3b | An empty or missing park reason omits the reason segment and its separator: `newest #3（/todos）`. |
+| 3c | When the budget cannot show everything, **one** merged last row carries the collapsed parked batch and the hidden pending count: `⚠ <a> parked · newest #<id> <reason> · +<b> pending（/todos）`; with only folded parked `⚠ <a> parked · newest #<id> <reason>（/todos）`; with only hidden pending `+<b> pending（/todos）`. A folded batch of parked is counted exactly once in the panel (the head badge aside). |
 | 4 | `DEFAULTS.maxWidgetLines` is **9** (plus the trailing blank row = 10, exactly pi's cap); values above 9 remain allowed but are truncated by the host, and the docs say so. |
 | 5 | `panelStamp` / `samePanelStamp`, `renderStatus`, `truncateToWidth`, `sanitizeTerminalText`, `composeWake`, collapsed and empty-board semantics are unchanged. |
 | 6 | Layout cost stays linear: one pass over tasks for the three groups, one sort of parked; no timer and no I/O. |
@@ -1785,4 +1788,11 @@ A board with 3 completed + 5 parked + 1 running + 2 pending rendered as: head, d
 | F182 | Only pending hidden | Tail row is `+N pending（/todos）` with no parked part |
 | F183 | Only parked folded | Tail row has the parked count, newest id, reason and `/todos` |
 | F184 | Round-1 cases | F171–F178 still pass; `panelStamp` untouched |
+| F185 | `maxWidgetLines = 3` with one running task | The `◐` row is present; never a done summary without the running row |
+| F186 | Same board | The done summary may yield, but the head still shows the completion count |
+| F187 | More running tasks than rows | Head + at least one running row, the rest counted as `+N in_progress` |
+| F188 | Merged row at width 100/40/30/24/20 | `（/todos）` stays at the end of the row, fully visible |
+| F189 | Overlong park reason | Suffix still intact and the row within the width |
+| F190 | Empty / missing park reason | `newest #3（/todos）` with no stray space |
+| F191 | Regression | F171–F184 unchanged (only the round-2 order note applies) |
 | F171b | Perf | 200 tasks (80 parked) + 10 jobs: renderPanel median < 1 ms |

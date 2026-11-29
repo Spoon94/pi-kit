@@ -60,24 +60,32 @@ export function layoutRows(
   const rows: string[] = [head];
   let used = 1;
 
-  // Layout budget: head + in_progress + pending + done summary, then parked expansion, then one
-  // merged fold/overflow row. The done summary is reserved before parked so it can never be pushed
-  // out, and a folded batch of parked is counted exactly once (§26.5).
-  const doneReserve = sum.done > 0 ? 1 : 0;
-  const room = Math.max(1, budget - 1);                     // one tail slot for the merged row
-  const contentRoom = Math.max(1, room - doneReserve);
-
+  // Priority (§26.6): head + in_progress are guaranteed first and are never squeezed by a fixed
+  // reservation; then pending, done summary, parked expansion, and one merged tail row last.
+  // Head + at least one running row is guaranteed; extra running rows yield to the tail when tight.
+  const inflightCap = inflight.length > budget - 1 ? Math.max(2, budget - 1) : Math.max(2, budget);
+  let hiddenInflight = 0;
   for (const t of inflight) {
-    if (used >= contentRoom) break;
+    if (used >= inflightCap) { hiddenInflight++; continue; }
     const running = jobs.all().find((j) => j.taskId === t.id && j.status === "running");
     const elapsed = running ? ` · ✶ ${formatElapsedCoarse(now - running.startedAt, cfg.elapsedGranularityMs)}` : "";
     const retry = running ? ` · ↻ retry ${running.attempt}/${1 + cfg.retries}` : "";
     rows.push(`├─ ◐ #${t.id} ${sanitizeTerminalText(t.subject)}${t.activeForm ? ` (${sanitizeTerminalText(t.activeForm)})` : ""}${elapsed}${retry}`);
     used++;
   }
+  const rem = budget - used;
+  // The merged tail row outranks the done summary and parked expansion, but never the running rows.
+  const tailNeeded = parked.length > 0 || hiddenInflight > 0 || pending.length > rem;
+  const tailReserve = tailNeeded && budget - used >= 1 ? 1 : 0;
+  const contentRoom = Math.max(used, budget - tailReserve);
+  // The done summary keeps its slot when at least one content row can also survive; a tiny
+  // budget drops it before the running rows or the tail (F180 vs F185/F186).
+  const doneReserve = sum.done > 0 && contentRoom - used >= 2 ? 1 : 0;
+  const pendingRoom = contentRoom - doneReserve;
+
   let shownPending = 0;
   for (const t of pending) {
-    if (used >= contentRoom) break;
+    if (used >= pendingRoom) break;
     const dep = t.blockedBy?.length ? `  ⛓ ${t.blockedBy.map((d) => `#${d}`).join(",")}` : "";
     rows.push(`├─ ○ #${t.id} ${sanitizeTerminalText(t.subject)}${dep}`);
     used++;
@@ -92,11 +100,12 @@ export function layoutRows(
   if (sum.fpUnknown) summaryParts.push(`⚠ ${sum.fpUnknown} with fp:?`);
   if (sum.reverified) summaryParts.push(`↺ ${sum.reverified} reverified`);
   if (sum.verifyChanged) summaryParts.push(`${sum.verifyChanged} verify changed`);
-  if (sum.done > 0 && used < room) { rows.push(`├─ ✓ ${summaryParts.join(" · ")}`); used++; }
+  const showDone = sum.done > 0 && doneReserve > 0 && used < contentRoom;
+  if (showDone) { rows.push(`├─ ✓ ${summaryParts.join(" · ")}`); used++; }
 
   const parkedRows: string[] = [];
   const foldedList: Task[] = [];
-  let avail = room - used;
+  let avail = contentRoom - used;
   for (const t of parked) {
     if (avail >= 2) {
       parkedRows.push(`├─ ⚠ #${t.id} ${sanitizeTerminalText(t.subject)}  parked`);
@@ -108,19 +117,30 @@ export function layoutRows(
   }
   rows.push(...parkedRows);
 
-  if (foldedList.length > 0 || hiddenPending > 0) {
+  let tail = "";
+  if (foldedList.length > 0 || hiddenPending > 0 || hiddenInflight > 0) {
     const bits: string[] = [];
     if (foldedList.length > 0) {
       const pick = foldedList[0];                            // parked is newest-first
-      bits.push(`⚠ ${foldedList.length} parked · newest #${pick.id} ${sanitizeTerminalText(pick.park?.reason ?? "")}`);
+      const reason = sanitizeTerminalText(pick.park?.reason ?? "").trim();
+      bits.push(`⚠ ${foldedList.length} parked · newest #${pick.id}${reason ? ` ${reason}` : ""}`);
     }
     if (hiddenPending > 0) bits.push(`+${hiddenPending} pending`);
-    rows.push(`└─ ${bits.join(" · ")}（/todos）`);
+    if (hiddenInflight > 0) bits.push(`+${hiddenInflight} in_progress`);
+    tail = `└─ ${bits.join(" · ")}`;
   }
   const folded = foldedList.length;
 
-  if (rows.length > 1) rows[rows.length - 1] = rows[rows.length - 1].replace("├─", "└─");
-  return { rows: rows.map((r) => truncateToWidth(sanitizeTerminalText(r), width)), hiddenParked: folded };
+  if (rows.length > 1 && !tail) rows[rows.length - 1] = rows[rows.length - 1].replace("├─", "└─");
+  const suffix = "（/todos）";
+  const mapped = rows.map((r) => truncateToWidth(sanitizeTerminalText(r), width));
+  if (tail && rows.length >= budget) tail = "";                 // no slot left at all
+  if (tail) {
+    // The guidance suffix never participates in truncation: cut the body, then append it whole.
+    const body = truncateToWidth(tail, Math.max(0, width - Array.from(suffix).length));
+    mapped.push(Array.from(suffix).length <= width ? `${body}${suffix}` : suffix);
+  }
+  return { rows: mapped, hiddenParked: folded };
 }
 
 export function renderPanel(

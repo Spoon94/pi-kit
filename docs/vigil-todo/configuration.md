@@ -31,7 +31,7 @@ Each key is resolved independently: if the key appears at the highest layer with
 | `taskRetentionMs` | int | 0 | 31536000000 (365 days) | **0 (off)** | Immediate (next sweep) |
 | `tailLines` | int | 1 | 500 | 20 | Immediate (next tail read) |
 | `maxTailBytes` | int | 1 | 1048576 (1MB) | 8192 | Immediate (next tail read) |
-| `maxWidgetLines` | int | 3 | 200 | 12 | Immediate (next render) |
+| `maxWidgetLines` | int | 3 | 200 | 9 | Immediate (next render; >9 is truncated by pi's 10-line widget cap) |
 | `collapseKey` | string | — | — | `ctrl+shift+t` / `off` | **`/reload` required** (shortcut is registered once) |
 | `haltKey` | string | — | — | `alt+h` / `off` | **`/reload` required** (one-key forced halt) |
 | `notifyRetryMs` | int | 1 | 86400000 (24h) | 600000 (10 min) | Immediate (next catch-up scan) |

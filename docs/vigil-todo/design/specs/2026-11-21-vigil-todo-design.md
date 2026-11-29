@@ -1739,3 +1739,44 @@ With `tuiMode: fullscreen` and `fullscreenScrollbar: always`, a session with a r
 | F168 | `spawnJob` with and without `req.now` | `startedAt` equals the injected value, otherwise the passed clock |
 | F169 | Doctor with passing evidence on an `in_progress` task | New warning appears; clean state does not trigger it |
 | F170 | Spawn fails synchronously inside `bg_run` | Task stays `pending` (no residual `in_progress`) |
+
+---
+
+## 26. Panel priority: active work first, parked folded into one line
+
+### 26.1 Phenomenon
+
+A board with 3 completed + 5 parked + 1 running + 2 pending rendered as: head, done summary, then five parked tasks at two lines each. The 10-line widget cap (pi slices the widget at `MAX_WIDGET_LINES = 10`) cut the running job and both pending tasks; the internal overflow summary never appeared because `maxWidgetLines = 12` was above the host cap.
+
+### 26.2 Root cause (three layers)
+
+| # | Cause |
+|---|---|
+| 1 | pi hard-caps the widget at 10 lines; our configured 12 meant the flexible section never engaged. |
+| 2 | Each parked task costs two rows (subject + reason), so five parked fill the widget alone. |
+| 3 | Group order was static: head → done → parked → in_progress → pending — active work came last. |
+
+### 26.3 Display rules
+
+| # | Rule |
+|---|---|
+| 1 | Order: head → in_progress/running (never below the fold) → pending → parked → done summary → overflow summary. |
+| 2 | Parked expansion is budget-driven, not unconditional: spare rows expand parked newest-id-first (two rows each, reason visible); the remainder folds into one line `⚠ <N> parked · newest #<id> <reason>` (reason sanitized). |
+| 3 | When the budget cannot show everything, the last row is `└─ +<a> pending · +<b> parked (/todos)` (one side omitted when zero) — it always names where to see the full list. |
+| 4 | `DEFAULTS.maxWidgetLines` is **9** (plus the trailing blank row = 10, exactly pi's cap); values above 9 remain allowed but are truncated by the host, and the docs say so. |
+| 5 | `panelStamp` / `samePanelStamp`, `renderStatus`, `truncateToWidth`, `sanitizeTerminalText`, `composeWake`, collapsed and empty-board semantics are unchanged. |
+| 6 | Layout cost stays linear: one pass over tasks for the three groups, one sort of parked; no timer and no I/O. |
+
+### 26.4 Acceptance cases
+
+| # | Case | Expectation |
+|---|---|---|
+| F171 | 3 done + 5 parked + 1 running + 2 pending | `renderPanel` ≤ 10 rows, running row within the first 3 and carrying `✶` + `↻ retry` |
+| F172 | Two parked, otherwise idle | Both expand fully (reason visible), no fold line |
+| F173 | Many parked | One fold row with count, newest parked id and reason; folded tasks do not appear individually |
+| F174 | Pending and parked overflow together | Overflow row names both counts and `/todos` |
+| F175 | Default config | `DEFAULTS.maxWidgetLines === 9`; every render ≤ 10 rows |
+| F176 | Mixed board | in_progress index < pending < parked < done summary |
+| F177 | Empty / all-deleted board | Still returns `[]` |
+| F178 | Existing F157–F164 | Unchanged (stamp, coarse elapsed, collapse) |
+| F171b | Perf | 200 tasks (80 parked) + 10 jobs: renderPanel median < 1 ms |

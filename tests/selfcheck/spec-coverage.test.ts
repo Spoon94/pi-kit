@@ -130,9 +130,19 @@ it("§24 F157-F164 all appear in test text (no TUI flicker)", () => {
 
 it("§25 F165-F170 all appear in test text (bg_run freshness order)", () => {
   const spec = readFileSync(join(ROOT, "docs/vigil-todo/design/specs/2026-11-21-vigil-todo-design.md"), "utf8");
-  const section = spec.slice(spec.indexOf("### 25.4"));
+  const end = spec.indexOf("## 26.");
+  const section = spec.slice(spec.indexOf("### 25.4"), end > 0 ? end : undefined);
   const ids = extractFIds(section);
   expect(ids.filter((n) => n >= 165)).toEqual([165, 166, 167, 168, 169, 170]);
+  const corpus = walk(join(ROOT, "tests")).map((f) => readFileSync(f, "utf8")).join("\n");
+  expect(missingFIds(section, corpus)).toEqual([]);
+});
+
+it("§26 F171-F178 all appear in test text (panel priority)", () => {
+  const spec = readFileSync(join(ROOT, "docs/vigil-todo/design/specs/2026-11-21-vigil-todo-design.md"), "utf8");
+  const section = spec.slice(spec.indexOf("### 26.4"));
+  const ids = extractFIds(section);
+  expect(ids.filter((n) => n >= 171)).toEqual([171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191]);
   const corpus = walk(join(ROOT, "tests")).map((f) => readFileSync(f, "utf8")).join("\n");
   expect(missingFIds(section, corpus)).toEqual([]);
 });

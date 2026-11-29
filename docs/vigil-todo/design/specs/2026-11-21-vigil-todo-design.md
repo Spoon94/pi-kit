@@ -1739,3 +1739,60 @@ With `tuiMode: fullscreen` and `fullscreenScrollbar: always`, a session with a r
 | F168 | `spawnJob` with and without `req.now` | `startedAt` equals the injected value, otherwise the passed clock |
 | F169 | Doctor with passing evidence on an `in_progress` task | New warning appears; clean state does not trigger it |
 | F170 | Spawn fails synchronously inside `bg_run` | Task stays `pending` (no residual `in_progress`) |
+
+---
+
+## 26. Panel priority: active work first, parked folded into one line
+
+### 26.1 Phenomenon
+
+A board with 3 completed + 5 parked + 1 running + 2 pending rendered as: head, done summary, then five parked tasks at two lines each. The 10-line widget cap (pi slices the widget at `MAX_WIDGET_LINES = 10`) cut the running job and both pending tasks; the internal overflow summary never appeared because `maxWidgetLines = 12` was above the host cap.
+
+### 26.2 Root cause (three layers)
+
+| # | Cause |
+|---|---|
+| 1 | pi hard-caps the widget at 10 lines; our configured 12 meant the flexible section never engaged. |
+| 2 | Each parked task costs two rows (subject + reason), so five parked fill the widget alone. |
+| 3 | Group order was static: head → done → parked → in_progress → pending — active work came last. |
+
+### 26.3 Display rules
+
+| # | Rule |
+|---|---|
+| 1 | Order: head → in_progress/running → pending → done summary → parked expansion → one merged fold/overflow row. The running rows are allocated **first and are never squeezed** by a fixed reservation; head + at least one running row always survive. |
+| 1b | When the budget is tiny, the done summary yields before the running rows and before the merged tail; the head's `done/total` counter still reports completion. Overflowing in_progress rows are counted in the merged row (`+N in_progress`). |
+| 2 | Parked expansion is budget-driven, not unconditional: spare rows expand parked newest-id-first (two rows each, reason visible); the remainder folds into one line `⚠ <N> parked · newest #<id> <reason>` (reason sanitized). |
+| 3 | The merged row is body + fixed suffix `（/todos）`; the suffix never takes part in truncation (the body is cut to `width - suffix width` first), so the guidance is readable at any terminal width. |
+| 3b | An empty or missing park reason omits the reason segment and its separator: `newest #3（/todos）`. |
+| 3c | When the budget cannot show everything, **one** merged last row carries the collapsed parked batch and the hidden pending count: `⚠ <a> parked · newest #<id> <reason> · +<b> pending（/todos）`; with only folded parked `⚠ <a> parked · newest #<id> <reason>（/todos）`; with only hidden pending `+<b> pending（/todos）`. A folded batch of parked is counted exactly once in the panel (the head badge aside). |
+| 4 | `DEFAULTS.maxWidgetLines` is **9** (plus the trailing blank row = 10, exactly pi's cap); values above 9 remain allowed but are truncated by the host, and the docs say so. |
+| 5 | `panelStamp` / `samePanelStamp`, `renderStatus`, `truncateToWidth`, `sanitizeTerminalText`, `composeWake`, collapsed and empty-board semantics are unchanged. |
+| 6 | Layout cost stays linear: one pass over tasks for the three groups, one sort of parked; no timer and no I/O. |
+
+### 26.4 Acceptance cases
+
+| # | Case | Expectation |
+|---|---|---|
+| F171 | 3 done + 5 parked + 1 running + 2 pending | `renderPanel` ≤ 10 rows, running row within the first 3 and carrying `✶` + `↻ retry` |
+| F172 | Two parked, otherwise idle | Both expand fully (reason visible), no fold line |
+| F173 | Many parked | One fold row with count, newest parked id and reason; folded tasks do not appear individually |
+| F174 | Pending and parked overflow together | Overflow row names both counts and `/todos` |
+| F175 | Default config | `DEFAULTS.maxWidgetLines === 9`; every render ≤ 10 rows |
+| F176 | Mixed board | in_progress index < pending < parked < done summary |
+| F177 | Empty / all-deleted board | Still returns `[]` |
+| F178 | Existing F157–F164 | Unchanged (stamp, coarse elapsed, collapse) |
+| F179 | Folded parked present | The parked count appears in exactly one summary row; `+N parked` never coexists with `N parked` |
+| F180 | Crowded board with a done task | `✓ N done` and its `all exit 0` / failure text stay visible |
+| F181 | Folded parked + hidden pending | One tail row carries `parked`, `newest #`, `pending` and `/todos` |
+| F182 | Only pending hidden | Tail row is `+N pending（/todos）` with no parked part |
+| F183 | Only parked folded | Tail row has the parked count, newest id, reason and `/todos` |
+| F184 | Round-1 cases | F171–F178 still pass; `panelStamp` untouched |
+| F185 | `maxWidgetLines = 3` with one running task | The `◐` row is present; never a done summary without the running row |
+| F186 | Same board | The done summary may yield, but the head still shows the completion count |
+| F187 | More running tasks than rows | Head + at least one running row, the rest counted as `+N in_progress` |
+| F188 | Merged row at width 100/40/30/24/20 | `（/todos）` stays at the end of the row, fully visible |
+| F189 | Overlong park reason | Suffix still intact and the row within the width |
+| F190 | Empty / missing park reason | `newest #3（/todos）` with no stray space |
+| F191 | Regression | F171–F184 unchanged (only the round-2 order note applies) |
+| F171b | Perf | 200 tasks (80 parked) + 10 jobs: renderPanel median < 1 ms |

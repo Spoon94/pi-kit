@@ -65,7 +65,7 @@ it("over budget preserves parked first; truncation shows +N more parked (F25)", 
   }));
   const r = layoutRows(b(tasks), jobs(), 6);
   expect(r.hiddenParked).toBeGreaterThan(0);
-  expect(r.rows.join("\n")).toContain("more parked");
+  expect(r.rows.join("\n")).toContain("parked · newest #");
   expect(r.rows[0]).toContain("10 parked");
 });
 
@@ -346,4 +346,307 @@ it("F169 doctor flags in_progress tasks that already have passing evidence", () 
   clean.tasks = [{ id: 1, subject: "fine", status: "in_progress", inProgressSince: 5000, jobs: ["bg_ok"] }];
   clean.nextId = 2;
   expect(renderDoctor(clean, jobs, false)).not.toContain("passing evidence");
+});
+
+// F184: the round-1 F171-F178 cases above are kept verbatim; folding only changes the tail row.
+const parkedTask = (id: number, reason = `why ${id}`): Task => ({
+  id, subject: `p${id}`, status: "parked" as const, park: { reason, at: 1, from: "pending" as const },
+});
+
+it("F171 user scenario: 3 done + 5 parked + 1 running + 2 pending stays inside pi's 10-line widget", () => {
+  const jobsStore = jobs();
+  jobsStore.put({
+    id: "bg_run", rootId: "bg_run", label: "train", command: "train", logPath: "/tmp/x", cwd: "/tmp",
+    pid: 1, status: "running", exitCode: null, exitCodeKnown: false, startedAt: 0, endedAt: null,
+    fpVerdict: "unknown", interferers: [], attempt: 2, taskId: 4, sessionId: "S",
+    evidenceApplied: false, notifyState: "pending",
+  } as Job);
+  const tasks: Task[] = [
+    ...[1, 2, 3].map((id) => ({ id, subject: `done${id}`, status: "completed" as const })),
+    { id: 4, subject: "training run", status: "in_progress" as const, inProgressSince: 0, jobs: ["bg_run"] },
+    { id: 5, subject: "pending A", status: "pending" as const },
+    { id: 6, subject: "pending B", status: "pending" as const },
+    ...[7, 8, 9, 10, 11].map((id) => parkedTask(id, "waiting upstream")),
+  ];
+  const rows = renderPanel({ ...emptyBoard(), tasks, nextId: 12 }, jobsStore, DEFAULTS, 100, 59_000);
+  expect(rows.length).toBeLessThanOrEqual(10);
+  const text = rows.join("\n");
+  const runningIdx = rows.findIndex((r) => r.includes("#4"));
+  expect(runningIdx).toBeGreaterThan(0);
+  expect(runningIdx).toBeLessThan(3);
+  expect(rows[runningIdx]).toContain("✶");
+  expect(rows[runningIdx]).toContain("↻ retry");
+  expect(text).toContain("parked");
+});
+
+it("F172 two parked tasks expand fully when the budget is free", () => {
+  const rows = renderPanel({ ...emptyBoard(), tasks: [parkedTask(1, "a"), parkedTask(2, "b")], nextId: 3 }, jobs(), DEFAULTS);
+  const text = rows.join("\n");
+  expect(text).toContain("#1 p1");
+  expect(text).toContain("a");
+  expect(text).toContain("#2 p2");
+  expect(text).toContain("b");
+  expect(text).not.toContain("newest #");
+});
+
+it("F173 crowded parked fold into one line with count, newest id and reason", () => {
+  const tasks = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => parkedTask(id, `reason ${id}`));
+  const rows = renderPanel({ ...emptyBoard(), tasks, nextId: 9 }, jobs(), DEFAULTS, 100, 0);
+  const text = rows.join("\n");
+  expect(text).toMatch(/⚠ \d+ parked · newest #\d+ reason \d+/);
+  expect(rows.length).toBeLessThanOrEqual(10);
+  // With a tiny budget all parked fold and the newest parked (#8) is the one named.
+  const tiny = layoutRows({ ...emptyBoard(), tasks, nextId: 9 }, jobs(), 3);
+  expect(tiny.rows.join("\n")).toContain("newest #8 reason 8");
+});
+
+it("F174 overflow summary names both hidden pending and parked and points at /todos", () => {
+  const tasks: Task[] = [
+    { id: 1, subject: "busy", status: "in_progress" as const, inProgressSince: 0 },
+    ...Array.from({ length: 12 }, (_, i) => ({ id: 2 + i, subject: `p${i}`, status: "pending" as const })),
+    ...[30, 31, 32].map((id) => parkedTask(id)),
+  ];
+  const text = renderPanel({ ...emptyBoard(), tasks, nextId: 40 }, jobs(), DEFAULTS).join("\n");
+  expect(text).toContain("/todos");
+  expect(text).toMatch(/\+\d+ pending/);
+  expect(text).toMatch(/⚠ \d+ parked · newest #\d+/);      // one merged row, not a second "+N parked"
+});
+
+it("F175 the default budget keeps every render inside the widget cap", () => {
+  expect(DEFAULTS.maxWidgetLines).toBe(9);
+  const boards = [
+    { ...emptyBoard(), tasks: [parkedTask(1)], nextId: 2 },
+    { ...emptyBoard(), tasks: Array.from({ length: 30 }, (_, i) => parkedTask(i + 1)), nextId: 31 },
+    { ...emptyBoard(), tasks: Array.from({ length: 40 }, (_, i) => ({ id: i + 1, subject: `t${i}`, status: "pending" as const })), nextId: 41 },
+  ];
+  for (const b of boards) expect(renderPanel(b, jobs(), DEFAULTS).length).toBeLessThanOrEqual(10);
+});
+
+it("F176 active rows rank above pending, which rank above parked and the done summary", () => {
+  const tasks: Task[] = [
+    { id: 1, subject: "done", status: "completed" as const },
+    { id: 2, subject: "parked", status: "parked" as const, park: { reason: "r", at: 1, from: "pending" } },
+    { id: 3, subject: "waiting", status: "pending" as const },
+    { id: 4, subject: "running", status: "in_progress" as const, inProgressSince: 0 },
+  ];
+  const rows = renderPanel({ ...emptyBoard(), tasks, nextId: 5 }, jobs(), DEFAULTS);
+  const idx = (needle: string) => rows.findIndex((r) => r.includes(needle));
+  expect(idx("#4 running")).toBeLessThan(idx("#3 waiting"));
+  expect(idx("#3 waiting")).toBeLessThan(idx("done"));       // done summary is reserved before parked
+  expect(idx("done")).toBeLessThan(idx("#2 parked"));
+});
+
+it("F177 an empty or fully deleted board still returns no rows", () => {
+  expect(renderPanel(emptyBoard(), jobs(), DEFAULTS)).toEqual([]);
+  const deleted = { ...emptyBoard(), tasks: [{ id: 1, subject: "x", status: "deleted" as const }], nextId: 2 };
+  expect(renderPanel(deleted, jobs(), DEFAULTS)).toEqual([]);
+});
+
+it("F171-F178 edge cases: parked only, empty/ANSI reasons, gaps, tiny budget, narrow width", () => {
+  const onlyParked = renderPanel({ ...emptyBoard(), tasks: [parkedTask(7, "solo")], nextId: 8 }, jobs(), DEFAULTS);
+  expect(onlyParked.join("\n")).toContain("#7");
+
+  const blank = renderPanel({ ...emptyBoard(), tasks: [parkedTask(1, "")], nextId: 2 }, jobs(), DEFAULTS);
+  expect(blank.join("\n")).toContain("#1");
+
+  const legacy = Array.from({ length: 6 }, (_, i) => ({ id: i + 5, subject: "legacy", status: "parked" }) as Task);
+  const missing = layoutRows({ ...emptyBoard(), tasks: legacy, nextId: 20 }, jobs(), 3);
+  expect(missing.rows.join("\n")).toContain("newest #10");   // park is absent → empty reason still renders
+
+  const hostile = renderPanel({
+    ...emptyBoard(), tasks: [parkedTask(3, "line1\nline2 \u001b[31mred")], nextId: 4,
+  }, jobs(), DEFAULTS);
+  expect(hostile.join("\n")).not.toContain("\u001b");
+
+  const gaps = [parkedTask(2), parkedTask(9), parkedTask(5)];
+  const g = renderPanel({ ...emptyBoard(), tasks: gaps, nextId: 10 }, jobs(), DEFAULTS, 100, 0).join("\n");
+  expect(g).toContain("#9");
+
+  const tight = layoutRows({ ...emptyBoard(), tasks: [parkedTask(1), parkedTask(2)], nextId: 3 }, jobs(), 3);
+  expect(tight.rows.length).toBeLessThanOrEqual(3);
+  expect(tight.rows.join("\n")).toContain("parked");
+
+  const narrow = renderPanel({ ...emptyBoard(), tasks: [parkedTask(1)], nextId: 2 }, jobs(), DEFAULTS, 12);
+  for (const row of narrow) expect(row.length).toBeLessThanOrEqual(12);
+});
+
+it("F174 a pending-only overflow omits the parked count", () => {
+  const tasks: Task[] = [
+    { id: 1, subject: "busy", status: "in_progress" as const, inProgressSince: 0 },
+    ...Array.from({ length: 15 }, (_, i) => ({ id: 2 + i, subject: `p${i}`, status: "pending" as const })),
+  ];
+  const text = renderPanel({ ...emptyBoard(), tasks, nextId: 30 }, jobs(), DEFAULTS).join("\n");
+  expect(text).toContain("/todos");
+  expect(text).toMatch(/\+\d+ pending/);
+  expect(text).not.toMatch(/\(\/todos\)[\s\S]*parked/);
+});
+
+it("F172 parked expansion respects the done summary and keeps the last row terminated", () => {
+  const tasks: Task[] = [
+    { id: 1, subject: "done", status: "completed" as const },
+    ...[2, 3, 4].map((id) => parkedTask(id, `r${id}`)),
+  ];
+  const rows = layoutRows({ ...emptyBoard(), tasks, nextId: 10 }, jobs(), 8);
+  expect(rows.rows[0]).toContain("vigil-todo");
+  expect(rows.rows.at(-1)!.startsWith("└─")).toBe(true);
+});
+
+it("F179 folded parked are counted once (plus the head badge)", () => {
+  const tasks: Task[] = [
+    { id: 1, subject: "run", status: "in_progress" as const, inProgressSince: 0 },
+    { id: 2, subject: "done", status: "completed" as const },
+    ...[10, 11, 12, 13, 14].map((id) => parkedTask(id, `r${id}`)),
+  ];
+  const text = renderPanel({ ...emptyBoard(), tasks, nextId: 20 }, jobs(), DEFAULTS).join("\n");
+  const countRows = text.split("\n").filter((l, i) => i > 0 && /\d+ parked/.test(l));
+  expect(countRows.length).toBe(1);                           // one summary row, expanded rows are "#id ... parked"
+  expect(text).not.toMatch(/\+\d+ parked/);
+});
+
+it("F180 the done summary survives a crowded board", () => {
+  const tasks: Task[] = [
+    { id: 1, subject: "done", status: "completed" as const },
+    { id: 7, subject: "running", status: "in_progress" as const, inProgressSince: 0 },
+    ...Array.from({ length: 6 }, (_, i) => ({ id: 8 + i, subject: `t${i}`, status: "pending" as const })),
+    ...[2, 3, 4, 5, 6].map((id) => parkedTask(id, "blocked upstream")),
+  ];
+  const rows = renderPanel({ ...emptyBoard(), tasks, nextId: 20 }, jobs(), DEFAULTS);
+  const text = rows.join("\n");
+  expect(text).toContain("✓ 1 done");
+  expect(text).toContain("all exit 0");
+  expect(rows.length).toBeLessThanOrEqual(10);
+});
+
+it("F181 the merged tail row carries parked, newest, pending and /todos once", () => {
+  const tasks: Task[] = [
+    { id: 7, subject: "running", status: "in_progress" as const, inProgressSince: 0 },
+    ...Array.from({ length: 9 }, (_, i) => ({ id: 8 + i, subject: `t${i}`, status: "pending" as const })),
+    ...[1, 2, 3, 4, 5].map((id) => parkedTask(id, "blocked upstream")),
+  ];
+  const rows = renderPanel({ ...emptyBoard(), tasks, nextId: 30 }, jobs(), DEFAULTS);
+  const last = rows.filter((r) => r.startsWith("└─"));
+  expect(last).toHaveLength(1);
+  expect(last[0]).toContain("parked");
+  expect(last[0]).toContain("newest #");
+  expect(last[0]).toContain("pending");
+  expect(last[0]).toContain("（/todos）");
+});
+
+it("F182 pending-only overflow keeps the plain pending form", () => {
+  const tasks: Task[] = [
+    { id: 1, subject: "run", status: "in_progress" as const, inProgressSince: 0 },
+    ...Array.from({ length: 20 }, (_, i) => ({ id: 2 + i, subject: `p${i}`, status: "pending" as const })),
+  ];
+  const rows = renderPanel({ ...emptyBoard(), tasks, nextId: 30 }, jobs(), DEFAULTS);
+  const tail = rows.find((r) => r.startsWith("└─"))!;
+  expect(tail).toMatch(/^└─ \+\d+ pending（\/todos）$/);
+  expect(tail).not.toContain("parked");
+});
+
+it("F183 parked-only folding ends with the merged row and /todos", () => {
+  const tasks = Array.from({ length: 8 }, (_, i) => parkedTask(i + 1, `r${i + 1}`));
+  const rows = renderPanel({ ...emptyBoard(), tasks, nextId: 20 }, jobs(), DEFAULTS);
+  const tail = rows.filter((r) => r.startsWith("└─"));
+  expect(tail).toHaveLength(1);
+  expect(tail[0]).toContain("parked");
+  expect(tail[0]).toMatch(/newest #\d+/);
+  expect(tail[0]).toContain("（/todos）");
+  expect(rows.filter((r) => /\+\d+ parked/.test(r))).toHaveLength(0);
+  // A tiny budget folds them all, and then the newest parked (#8) is the one named.
+  const tight = layoutRows({ ...emptyBoard(), tasks, nextId: 20 }, jobs(), 3);
+  expect(tight.rows.join("\n")).toContain("newest #8 r8");
+});
+
+const runningTask = (id: number, subject = "running"): Task => ({
+  id, subject, status: "in_progress" as const, inProgressSince: 0,
+});
+
+it("F185 a tiny budget still shows the running row; the done summary yields instead", () => {
+  const tasks: Task[] = [
+    { id: 1, subject: "done", status: "completed" as const },
+    runningTask(5, "running job"),
+    ...[2, 3, 4].map((id) => parkedTask(id, "waiting upstream")),
+    ...[6, 7].map((id) => ({ id, subject: `t${id}`, status: "pending" as const })),
+  ];
+  const rows = renderPanel({ ...emptyBoard(), tasks, nextId: 8 }, jobs(), { ...DEFAULTS, maxWidgetLines: 3 });
+  const running = rows.findIndex((r) => r.includes("#5"));
+  expect(running).toBeGreaterThan(0);
+  expect(rows[running]).toContain("◐");
+  const doneIdx = rows.findIndex((r) => r.includes("✓ 1 done"));
+  expect(running).toBeLessThan(doneIdx === -1 ? Number.MAX_SAFE_INTEGER : doneIdx);
+  expect(rows.length).toBeLessThanOrEqual(4);                 // 3 content + trailing blank row
+});
+
+it("F186 when the done summary yields, the head completion count is still visible", () => {
+  const tasks: Task[] = [
+    { id: 1, subject: "done", status: "completed" as const },
+    runningTask(5, "running job"),
+    ...[2, 3, 4].map((id) => parkedTask(id, "waiting upstream")),
+    ...[6, 7].map((id) => ({ id, subject: `t${id}`, status: "pending" as const })),
+  ];
+  const rows = renderPanel({ ...emptyBoard(), tasks, nextId: 8 }, jobs(), { ...DEFAULTS, maxWidgetLines: 3 });
+  expect(rows[0]).toContain("1/7");
+  expect(rows.some((r) => r.includes("#5"))).toBe(true);
+});
+
+it("F187 more running tasks than rows keeps head + one running and reports the overflow", () => {
+  const tasks = Array.from({ length: 5 }, (_, i) => runningTask(i + 1, `run${i + 1}`));
+  const rows = renderPanel({ ...emptyBoard(), tasks, nextId: 6 }, jobs(), { ...DEFAULTS, maxWidgetLines: 3 });
+  expect(rows[0]).toContain("vigil-todo");
+  expect(rows.some((r) => r.includes("◐"))).toBe(true);
+  expect(rows.join("\n")).toContain("in_progress");
+});
+
+it("F188 the /todos guidance survives every narrow width", () => {
+  const tasks: Task[] = [
+    runningTask(1),
+    ...Array.from({ length: 10 }, (_, i) => ({ id: 2 + i, subject: `p${i}`, status: "pending" as const })),
+    ...[20, 21, 22, 23, 24].map((id) => parkedTask(id, "waiting for upstream result")),
+  ];
+  const board = { ...emptyBoard(), tasks, nextId: 30 };
+  for (const width of [100, 40, 30, 24, 20]) {
+    const rows = renderPanel(board, jobs(), DEFAULTS, width);
+    const tail = rows.find((r) => r.startsWith("└─"))!;
+    expect(tail, `width ${width}`).toContain("（/todos）");
+    expect(tail.endsWith("（/todos）"), `width ${width}`).toBe(true);
+    for (const row of rows) expect(row.length).toBeLessThanOrEqual(width);
+  }
+});
+
+it("F189 an overlong reason still leaves the /todos suffix intact at the end of the row", () => {
+  const tasks: Task[] = [
+    runningTask(1),
+    ...Array.from({ length: 6 }, (_, i) => ({ id: 2 + i, subject: `p${i}`, status: "pending" as const })),
+    ...Array.from({ length: 5 }, (_, i) => parkedTask(20 + i, "R".repeat(200))),
+  ];
+  const rows = renderPanel({ ...emptyBoard(), tasks, nextId: 40 }, jobs(), DEFAULTS, 30);
+  const tail = rows.find((r) => r.startsWith("└─"))!;
+  expect(tail.endsWith("（/todos）")).toBe(true);
+  expect(tail.length).toBeLessThanOrEqual(30);
+});
+
+it("F190 an empty or missing park reason leaves no stray space before the suffix", () => {
+  const empty = [{ id: 3, subject: "p", status: "parked" as const, park: { reason: "", at: 1, from: "pending" } }];
+  const text = layoutRows({ ...emptyBoard(), tasks: empty as Task[], nextId: 4 }, jobs(), 3).rows.join("\n");
+  expect(text).toContain("newest #3（/todos）");
+  expect(text).not.toContain("#3 （");
+
+  const missing = [{ id: 3, subject: "p", status: "parked" } as Task];
+  const text2 = layoutRows({ ...emptyBoard(), tasks: missing, nextId: 4 }, jobs(), 3).rows.join("\n");
+  expect(text2).toContain("newest #3（/todos）");
+});
+
+// F191: F171-F184 above are untouched by this round (only F174/F176 updated in round 2, documented).
+
+it("F188 a width narrower than the suffix still shows the guidance alone", () => {
+  const tasks: Task[] = [runningTask(1), ...Array.from({ length: 4 }, (_, i) => parkedTask(2 + i, "r"))];
+  const rows = renderPanel({ ...emptyBoard(), tasks, nextId: 10 }, jobs(), DEFAULTS, 6);
+  expect(rows.filter(Boolean).at(-1)).toBe("（/todos）");
+});
+
+it("F185 a one-row budget drops the merged tail rather than overflowing", () => {
+  const tasks: Task[] = [runningTask(1), { id: 2, subject: "p", status: "pending" as const }, parkedTask(3)];
+  const { rows } = layoutRows({ ...emptyBoard(), tasks, nextId: 10 }, jobs(), 1);
+  expect(rows[0]).toContain("vigil-todo");
+  expect(rows.some((r) => r.includes("#1"))).toBe(true);
 });

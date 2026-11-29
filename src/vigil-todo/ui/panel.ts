@@ -1,5 +1,5 @@
 import { completedSummary, selectNext, wipCount } from "../board/selectors.js";
-import type { BoardState } from "../board/types.js";
+import type { BoardState, Task } from "../board/types.js";
 import { passingEvidence } from "../board/evidence.js";
 import { detectCycle, formatCycle } from "../board/graph.js";
 import { jobFactsOf } from "../jobs/facts.js";
@@ -36,9 +36,17 @@ export function layoutRows(
   cfg: VigilConfig = DEFAULTS, now = Date.now(), width = 100,
 ) {
   const sum = completedSummary(state, jobs);
-  const parked = state.tasks.filter((t) => t.status === "parked");
   const atLimit = state.counters.turnsUsed >= cfg.maxTurns;
-  const pending = state.tasks.filter((t) => t.status === "pending");
+  // One pass over the task list for the three groups; newest-first for the parked expansion (single sort).
+  const inflight: Task[] = [];
+  const pending: Task[] = [];
+  const parked: Task[] = [];
+  for (const t of state.tasks) {
+    if (t.status === "in_progress") inflight.push(t);
+    else if (t.status === "pending") pending.push(t);
+    else if (t.status === "parked") parked.push(t);
+  }
+  parked.sort((a, b) => b.id - a.id);
   const busySlots = jobs.all().filter((j) => j.status === "running" || j.retryAt != null).length;
   const capacityFull = busySlots >= cfg.maxConcurrentJobs;
   const stuck = pending.length > 0 && !capacityFull && wipCount(state) < cfg.wipLimit
@@ -51,6 +59,40 @@ export function layoutRows(
     + `${stuck ? " · ⚠ nothing actionable" : ""}`;
   const rows: string[] = [head];
   let used = 1;
+
+  // Priority (§26.6): head + in_progress are guaranteed first and are never squeezed by a fixed
+  // reservation; then pending, done summary, parked expansion, and one merged tail row last.
+  // Head + at least one running row is guaranteed; extra running rows yield to the tail when tight.
+  const inflightCap = inflight.length > budget - 1 ? Math.max(2, budget - 1) : Math.max(2, budget);
+  let hiddenInflight = 0;
+  for (const t of inflight) {
+    if (used >= inflightCap) { hiddenInflight++; continue; }
+    const running = jobs.all().find((j) => j.taskId === t.id && j.status === "running");
+    const elapsed = running ? ` · ✶ ${formatElapsedCoarse(now - running.startedAt, cfg.elapsedGranularityMs)}` : "";
+    const retry = running ? ` · ↻ retry ${running.attempt}/${1 + cfg.retries}` : "";
+    rows.push(`├─ ◐ #${t.id} ${sanitizeTerminalText(t.subject)}${t.activeForm ? ` (${sanitizeTerminalText(t.activeForm)})` : ""}${elapsed}${retry}`);
+    used++;
+  }
+  const rem = budget - used;
+  // The merged tail row outranks the done summary and parked expansion, but never the running rows.
+  const tailNeeded = parked.length > 0 || hiddenInflight > 0 || pending.length > rem;
+  const tailReserve = tailNeeded && budget - used >= 1 ? 1 : 0;
+  const contentRoom = Math.max(used, budget - tailReserve);
+  // The done summary keeps its slot when at least one content row can also survive; a tiny
+  // budget drops it before the running rows or the tail (F180 vs F185/F186).
+  const doneReserve = sum.done > 0 && contentRoom - used >= 2 ? 1 : 0;
+  const pendingRoom = contentRoom - doneReserve;
+
+  let shownPending = 0;
+  for (const t of pending) {
+    if (used >= pendingRoom) break;
+    const dep = t.blockedBy?.length ? `  ⛓ ${t.blockedBy.map((d) => `#${d}`).join(",")}` : "";
+    rows.push(`├─ ○ #${t.id} ${sanitizeTerminalText(t.subject)}${dep}`);
+    used++;
+    shownPending++;
+  }
+  const hiddenPending = pending.length - shownPending;
+
   const summaryParts = [
     `${sum.done} done`,
     sum.evidenceRolled ? "⚠ evidence rolled" : (sum.allExit0 ? "all exit 0" : "nonzero exit"),
@@ -58,32 +100,47 @@ export function layoutRows(
   if (sum.fpUnknown) summaryParts.push(`⚠ ${sum.fpUnknown} with fp:?`);
   if (sum.reverified) summaryParts.push(`↺ ${sum.reverified} reverified`);
   if (sum.verifyChanged) summaryParts.push(`${sum.verifyChanged} verify changed`);
-  if (sum.done > 0 && used < budget) { rows.push(`├─ ✓ ${summaryParts.join(" · ")}`); used++; }
+  const showDone = sum.done > 0 && doneReserve > 0 && used < contentRoom;
+  if (showDone) { rows.push(`├─ ✓ ${summaryParts.join(" · ")}`); used++; }
 
-  let hiddenParked = 0;
+  const parkedRows: string[] = [];
+  const foldedList: Task[] = [];
+  let avail = contentRoom - used;
   for (const t of parked) {
-    if (used + 2 > budget) { hiddenParked++; continue; }
-    rows.push(`├─ ⚠ #${t.id} ${sanitizeTerminalText(t.subject)}  parked`);
-    rows.push(`│    └─ ${sanitizeTerminalText(t.park?.reason ?? "")}`);
-    used += 2;
+    if (avail >= 2) {
+      parkedRows.push(`├─ ⚠ #${t.id} ${sanitizeTerminalText(t.subject)}  parked`);
+      parkedRows.push(`│    └─ ${sanitizeTerminalText(t.park?.reason ?? "")}`);
+      avail -= 2;
+    } else {
+      foldedList.push(t);
+    }
   }
-  for (const t of state.tasks.filter((x) => x.status === "in_progress")) {
-    if (used >= budget) break;
-    const running = jobs.all().find((j) => j.taskId === t.id && j.status === "running");
-    const elapsed = running ? ` · ✶ ${formatElapsedCoarse(now - running.startedAt, cfg.elapsedGranularityMs)}` : "";
-    const retry = running ? ` · ↻ retry ${running.attempt}/${1 + cfg.retries}` : "";
-    rows.push(`├─ ◐ #${t.id} ${sanitizeTerminalText(t.subject)}${t.activeForm ? ` (${sanitizeTerminalText(t.activeForm)})` : ""}${elapsed}${retry}`);
-    used++;
+  rows.push(...parkedRows);
+
+  let tail = "";
+  if (foldedList.length > 0 || hiddenPending > 0 || hiddenInflight > 0) {
+    const bits: string[] = [];
+    if (foldedList.length > 0) {
+      const pick = foldedList[0];                            // parked is newest-first
+      const reason = sanitizeTerminalText(pick.park?.reason ?? "").trim();
+      bits.push(`⚠ ${foldedList.length} parked · newest #${pick.id}${reason ? ` ${reason}` : ""}`);
+    }
+    if (hiddenPending > 0) bits.push(`+${hiddenPending} pending`);
+    if (hiddenInflight > 0) bits.push(`+${hiddenInflight} in_progress`);
+    tail = `└─ ${bits.join(" · ")}`;
   }
-  for (const t of state.tasks.filter((x) => x.status === "pending")) {
-    if (used >= budget) break;
-    const dep = t.blockedBy?.length ? `  ⛓ ${t.blockedBy.map((d) => `#${d}`).join(",")}` : "";
-    rows.push(`├─ ○ #${t.id} ${sanitizeTerminalText(t.subject)}${dep}`);
-    used++;
+  const folded = foldedList.length;
+
+  if (rows.length > 1 && !tail) rows[rows.length - 1] = rows[rows.length - 1].replace("├─", "└─");
+  const suffix = "（/todos）";
+  const mapped = rows.map((r) => truncateToWidth(sanitizeTerminalText(r), width));
+  if (tail && rows.length >= budget) tail = "";                 // no slot left at all
+  if (tail) {
+    // The guidance suffix never participates in truncation: cut the body, then append it whole.
+    const body = truncateToWidth(tail, Math.max(0, width - Array.from(suffix).length));
+    mapped.push(Array.from(suffix).length <= width ? `${body}${suffix}` : suffix);
   }
-  if (hiddenParked) rows.push(`└─ +${hiddenParked} more parked`);
-  else if (rows.length > 1) rows[rows.length - 1] = rows[rows.length - 1].replace("├─", "└─");
-  return { rows: rows.map((r) => truncateToWidth(sanitizeTerminalText(r), width)), hiddenParked };
+  return { rows: mapped, hiddenParked: folded };
 }
 
 export function renderPanel(

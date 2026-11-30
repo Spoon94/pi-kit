@@ -671,3 +671,60 @@ it("F209/F210 a long running subject truncates first so the elapsed and retry su
     expect(row, `width ${width}`).not.toMatch(/✶ <1$/);
   }
 });
+
+const longRunningBoard = (subject = "S".repeat(200)) => {
+  const jobsStore = jobs();
+  jobsStore.put({
+    id: "bg_long", rootId: "bg_long", label: "l", command: "run", logPath: "/tmp/x", cwd: "/tmp",
+    pid: 1, status: "running", exitCode: null, exitCodeKnown: false, startedAt: 0, endedAt: null,
+    fpVerdict: "unknown", interferers: [], attempt: 2, taskId: 1, sessionId: "S",
+    evidenceApplied: false, notifyState: "pending",
+  } as Job);
+  const tasks: Task[] = [{ id: 1, subject, status: "in_progress", inProgressSince: 0, jobs: ["bg_long"] } as Task];
+  return { jobsStore, board: { ...emptyBoard(), tasks, nextId: 2 } };
+};
+
+it("F214 the running id and icon survive very narrow widths", () => {
+  const { jobsStore, board } = longRunningBoard();
+  for (const width of [24, 20, 16]) {
+    const row = renderPanel(board, jobsStore, DEFAULTS, width, 5 * 60_000).find((r) => r.includes("retry"))!;
+    expect(row, `width ${width}`).toContain("#1");
+    expect(row, `width ${width}`).toContain("◐");
+    expect(row, `width ${width}`).toContain("✶ 5m");
+    expect(row, `width ${width}`).toContain("↻ retry 2/6");
+  }
+});
+
+it("F215 truncation only removes subject text", () => {
+  const { jobsStore, board } = longRunningBoard();
+  const row = renderPanel(board, jobsStore, DEFAULTS, 24, 5 * 60_000).find((r) => r.includes("retry"))!;
+  expect(row).toContain("S");                              // some subject text survives
+  expect(row).toMatch(/S…|S S?/);
+  expect(row).not.toContain("S".repeat(10));               // the long run is cut
+  expect(row).toContain("#1");
+
+  const short = longRunningBoard("short task");
+  const full = renderPanel(short.board, short.jobsStore, DEFAULTS, 100, 5 * 60_000).find((r) => r.includes("retry"))!;
+  expect(full).toContain("short task");
+  expect(full).toContain("✶ 5m");
+});
+
+it("F216 a suffix wider than the row stays whole while the marker survives", () => {
+  const { jobsStore, board } = longRunningBoard();
+  const row = renderPanel(board, jobsStore, DEFAULTS, 12, 5 * 60_000).find((r) => r.includes("retry"))!;
+  expect(row).toContain("✶ 5m");
+  expect(row).toContain("↻ retry 2/6");
+  expect(row).toContain("#1");
+  expect(row).toContain("◐");
+});
+
+it("F215 an empty running subject leaves no stray space in either truncation branch", () => {
+  const { jobsStore, board } = longRunningBoard("");
+  for (const width of [100, 24]) {
+    const row = renderPanel(board, jobsStore, DEFAULTS, width, 5 * 60_000).find((r) => r.includes("retry"))!;
+    expect(row).toContain("#1");
+    expect(row).not.toContain("  ");                       // no double space where the subject would be
+    expect(row).toContain("✶ 5m");
+    expect(row).toContain("↻ retry 2/6");
+  }
+});

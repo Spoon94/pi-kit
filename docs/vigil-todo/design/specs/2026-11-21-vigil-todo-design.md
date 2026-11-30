@@ -1846,10 +1846,15 @@ The running row shows a static `◐`. A per-frame `setWidget(string[])` would re
 | F211 | Stop transition | running → none repaints exactly once (and stops the interval); repeated renders do not repeat it |
 | F212 | Regression | F157–F205 unchanged |
 | F213 | Perf | Three-icon frame after suffix protection < 1 ms at 200 tasks / 80 parked |
+| F214 | Very narrow widths (24/20/16) | The running row keeps `#id`, the running icon, `✶ <elapsed>` and `↻ retry N/M` |
+| F215 | Long subject | Only subject/activeForm is truncated; id, icon and suffix never are |
+| F216 | Suffix wider than the row | Suffix stays whole (row may exceed the width); the marker survives |
 
 ### 27.5 Running-row suffix protection
 
 The `✶ <elapsed>` and `↻ retry N/M` segments of a running row are a **fixed suffix**: `layoutRows`
 truncates only the head (`├─ ◐ #id subject (activeForm)`) to `width - suffix width` and appends the
-suffix whole. Pending/parked rows keep whole-row truncation. The same rule protects the merged
+suffix whole. When the row is too narrow even for `icon + #id + suffix`, the suffix stays complete and
+the row may overflow the width rather than dropping the task marker (§27.5). Pending/parked rows keep
+whole-row truncation. The same rule protects the merged
 `（/todos）` tail (§26).

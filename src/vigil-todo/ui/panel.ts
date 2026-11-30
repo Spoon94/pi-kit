@@ -58,6 +58,7 @@ export function layoutRows(
     + `${oversold ? ` · ⚠ WIP oversold (${active}/${cfg.wipLimit})` : ""}`
     + `${stuck ? " · ⚠ nothing actionable" : ""}`;
   const rows: string[] = [head];
+  const protectedRows = new Set<number>();
   let used = 1;
 
   // Priority (§26.6): head + in_progress are guaranteed first and are never squeezed by a fixed
@@ -70,11 +71,30 @@ export function layoutRows(
     const running = jobs.all().find((j) => j.taskId === t.id && j.status === "running");
     const elapsed = running ? ` · ✶ ${formatElapsedCoarse(now - running.startedAt, cfg.elapsedGranularityMs)}` : "";
     const retry = running ? ` · ↻ retry ${running.attempt}/${1 + cfg.retries}` : "";
-    const head = `├─ ◐ #${t.id} ${sanitizeTerminalText(t.subject)}${t.activeForm ? ` (${sanitizeTerminalText(t.activeForm)})` : ""}`;
-    const suffix = `${elapsed}${retry}`;
-    // The running suffix (✶ elapsed + ↻ retry) is never truncated: cut the head, then append it whole.
-    const headRoom = Math.max(0, width - Array.from(suffix).length);
-    rows.push(`${truncateToWidth(head, headRoom)}${suffix}`);
+    const id = `◐ #${t.id}`;
+    const suffixFull = `${elapsed}${retry}`;
+    // When the row is very tight, drop the "·" separators before dropping the marker.
+    const suffixCompact = `${elapsed.replace(/^ · /, " ")}${retry.replace(/^ · /, " ")}`;
+    const fits = (candidate: string): boolean => width - Array.from(candidate).length >= Array.from(id).length + 1;
+    const suffix = fits(suffixFull) || !fits(suffixCompact) ? suffixFull : suffixCompact;
+    const detail = `${sanitizeTerminalText(t.subject)}${t.activeForm ? ` (${sanitizeTerminalText(t.activeForm)})` : ""}`;
+    // Only subject/activeForm are truncatable: the icon+id marker and the ✶/↻ suffix must survive
+    // any width (the suffix may exceed the row before the marker is dropped).
+    const label = `├─ ${id}`;
+    const suffixW = Array.from(suffix).length;
+    const room = width - suffixW;
+    let line: string;
+    if (room >= Array.from(label).length + 1) {
+      const cut = truncateToWidth(detail, room - Array.from(label).length - 1);
+      line = `${label}${cut ? ` ${cut}` : ""}${suffix}`;
+    } else if (room >= Array.from(id).length + 1) {
+      const cut = truncateToWidth(detail, room - Array.from(id).length - 1);
+      line = `${id}${cut ? ` ${cut}` : ""}${suffix}`;
+    } else {
+      line = `${id}${suffix}`;               // last resort: marker + suffix, may exceed the width
+    }
+    rows.push(line);
+    protectedRows.add(rows.length - 1);
     used++;
   }
   const rem = budget - used;
@@ -137,7 +157,7 @@ export function layoutRows(
 
   if (rows.length > 1 && !tail) rows[rows.length - 1] = rows[rows.length - 1].replace("├─", "└─");
   const suffix = "（/todos）";
-  const mapped = rows.map((r) => truncateToWidth(sanitizeTerminalText(r), width));
+  const mapped = rows.map((r, i) => (protectedRows.has(i) ? sanitizeTerminalText(r) : truncateToWidth(sanitizeTerminalText(r), width)));
   if (tail && rows.length >= budget) tail = "";                 // no slot left at all
   if (tail) {
     // The guidance suffix never participates in truncation: cut the body, then append it whole.

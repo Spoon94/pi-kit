@@ -650,3 +650,24 @@ it("F185 a one-row budget drops the merged tail rather than overflowing", () => 
   expect(rows[0]).toContain("vigil-todo");
   expect(rows.some((r) => r.includes("#1"))).toBe(true);
 });
+
+it("F209/F210 a long running subject truncates first so the elapsed and retry suffix stay whole", () => {
+  const jobsStore = jobs();
+  jobsStore.put({
+    id: "bg_long", rootId: "bg_long", label: "l", command: "run", logPath: "/tmp/x", cwd: "/tmp",
+    pid: 1, status: "running", exitCode: null, exitCodeKnown: false, startedAt: 0, endedAt: null,
+    fpVerdict: "unknown", interferers: [], attempt: 2, taskId: 1, sessionId: "S",
+    evidenceApplied: false, notifyState: "pending",
+  } as Job);
+  const tasks: Task[] = [{
+    id: 1, subject: "S".repeat(200), status: "in_progress", inProgressSince: 0, jobs: ["bg_long"],
+  } as Task];
+  const board = { ...emptyBoard(), tasks, nextId: 2 };
+  for (const width of [60, 40, 30, 24]) {
+    const row = renderPanel(board, jobsStore, DEFAULTS, width, 5 * 60_000).find((r) => r.includes("retry"))!;
+    expect(row, `width ${width}`).toContain("✶ 5m");
+    expect(row, `width ${width}`).toContain("↻ retry 2/6");
+    expect(row.length).toBeLessThanOrEqual(width);
+    expect(row, `width ${width}`).not.toMatch(/✶ <1$/);
+  }
+});

@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0] - 2026-11-30
+
+### Added
+
+- `vigil-todo` panel animation: the retry marker now rotates through eight directional arrows
+  (`↑ ↗ → ↘ ↓ ↙ ← ↖`) and the elapsed marker pulses through six starburst frames
+  (`✧ ✶ ✷ ✸ ✹ ✺`) on the same `breathingMs` beat as the braille spinner.
+- 0.2.0 carry-over: three-icon breathing animation (braille spinner, retry rotation, elapsed pulse),
+  `breathingLight` (`spin`/`off`) and `breathingMs` settings (shipped after the 0.2.0 cut).
+
+### Fixed
+
+- Long subjects/active forms no longer truncate the running row's `✶ elapsed` and `↻ retry` suffix:
+  the suffix is preserved whole and only the head is cut.
+- The animation now repaints once when the last running job finishes, so the stopped frame shows the
+  final state immediately instead of waiting for an unrelated refresh.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

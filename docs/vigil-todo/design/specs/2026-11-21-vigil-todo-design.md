@@ -1814,7 +1814,7 @@ The running row shows a static `◐`. A per-frame `setWidget(string[])` would re
 | # | Rule |
 |---|---|
 | 1 | `src/vigil-todo/ui/breathing.ts` exports `createBreathingWidget({board, jobs, cfg})` returning a stable component plus a factory for `ctx.ui.setWidget`. |
-| 2 | `render(width)` recomputes rows through the existing `renderPanel` (no duplicated layout) and swaps **three** running-row icons in one pass: `◐` → braille frame (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`), `↻` → `["↻","↺"]`, `✶` → `["✶","✧"]`. Each family cycles `frames[i % family.length]` from the same frame index; rows without those icons are byte-identical. |
+| 2 | `render(width)` recomputes rows through the existing `renderPanel` (no duplicated layout) and swaps **three** running-row icons in one pass: `◐` → braille frame (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`), `↻` → eight directional arrows `["↑","↗","→","↘","↓","↙","←","↖"]`, `✶` → six starburst frames `["✧","✶","✷","✸","✹","✺"]`. Each family cycles `frames[i % family.length]` from the same frame index; rows without those icons are byte-identical. |
 | 3 | A single `setInterval(breathingMs)` exists only while a job is running; when the last running job disappears the interval is cleared on the next `invalidate()`/`render()`. |
 | 4 | `dispose()` clears the interval and is idempotent. The extension disposes on collapse, empty board, session switch and shutdown. |
 | 5 | `refreshOverlay` calls `setWidget` only to register the factory (or to unmount); subsequent board changes call `invalidate()` and keep the `panelStamp` gate. `off` keeps the previous static diff path byte-for-byte. |
@@ -1838,3 +1838,18 @@ The running row shows a static `◐`. A per-frame `setWidget(string[])` would re
 | F203 | `breathingLight: "off"` | All three icons stay static, no interval |
 | F204 | Regression | F157–F199 unchanged (single registration, dispose, no timer without running) |
 | F205 | Perf with icons | Three-icon frame with 200 tasks (80 parked) < 1 ms |
+| F206 | Retry/star animation | Retry rotates the eight arrows (no more `↻`/`↺` mirror), star walks six frames |
+| F207 | Independent wrapping | Spin/retry/star wrap on 10/8/6 from one frame index |
+| F208 | `breathingLight: "off"` | All three icons static, no interval |
+| F209 | Long running subject | `✶ <elapsed>` and `↻ retry N/M` stay whole at width 60/40/30/24 |
+| F210 | Suffix never truncated | Never `✶ <1` or a star without its time value |
+| F211 | Stop transition | running → none repaints exactly once (and stops the interval); repeated renders do not repeat it |
+| F212 | Regression | F157–F205 unchanged |
+| F213 | Perf | Three-icon frame after suffix protection < 1 ms at 200 tasks / 80 parked |
+
+### 27.5 Running-row suffix protection
+
+The `✶ <elapsed>` and `↻ retry N/M` segments of a running row are a **fixed suffix**: `layoutRows`
+truncates only the head (`├─ ◐ #id subject (activeForm)`) to `width - suffix width` and appends the
+suffix whole. Pending/parked rows keep whole-row truncation. The same rule protects the merged
+`（/todos）` tail (§26).

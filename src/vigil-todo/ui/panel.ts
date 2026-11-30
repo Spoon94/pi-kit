@@ -70,7 +70,11 @@ export function layoutRows(
     const running = jobs.all().find((j) => j.taskId === t.id && j.status === "running");
     const elapsed = running ? ` · ✶ ${formatElapsedCoarse(now - running.startedAt, cfg.elapsedGranularityMs)}` : "";
     const retry = running ? ` · ↻ retry ${running.attempt}/${1 + cfg.retries}` : "";
-    rows.push(`├─ ◐ #${t.id} ${sanitizeTerminalText(t.subject)}${t.activeForm ? ` (${sanitizeTerminalText(t.activeForm)})` : ""}${elapsed}${retry}`);
+    const head = `├─ ◐ #${t.id} ${sanitizeTerminalText(t.subject)}${t.activeForm ? ` (${sanitizeTerminalText(t.activeForm)})` : ""}`;
+    const suffix = `${elapsed}${retry}`;
+    // The running suffix (✶ elapsed + ↻ retry) is never truncated: cut the head, then append it whole.
+    const headRoom = Math.max(0, width - Array.from(suffix).length);
+    rows.push(`${truncateToWidth(head, headRoom)}${suffix}`);
     used++;
   }
   const rem = budget - used;

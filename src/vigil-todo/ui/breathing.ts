@@ -5,10 +5,10 @@ import { renderPanel } from "./panel.js";
 
 /** Braille spinner frames (identical to pi-tui's loader default). */
 export const SPIN_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
-/** Retry marker: rotates back and forth. */
-export const RETRY_FRAMES = ["↻", "↺"] as const;
-/** Elapsed marker: filled/hollow star pulse. */
-export const STAR_FRAMES = ["✶", "✧"] as const;
+/** Retry marker: eight directional arrows rotate in one direction. */
+export const RETRY_FRAMES = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"] as const;
+/** Elapsed marker: six-step starburst pulse. */
+export const STAR_FRAMES = ["✧", "✶", "✷", "✸", "✹", "✺"] as const;
 
 export interface FrameIcons {
   spin: string;
@@ -73,7 +73,7 @@ export function createBreathingWidget(input: {
     }
   };
 
-  const sync = (): void => {
+  const sync = (): boolean => {
     const ms = Math.max(100, input.cfg().breathingMs);
     if (spinning()) {
       if (timer === undefined) {
@@ -82,9 +82,16 @@ export function createBreathingWidget(input: {
           host?.requestRender();
         }, ms);
       }
-    } else {
-      stop();
+      return false;
     }
+    if (timer !== undefined) {
+      // Leaving the running state: stop the spinner and repaint once so the stopped frame shows
+      // the final state (done/queued) immediately instead of waiting for an external stamp change.
+      stop();
+      host?.requestRender();
+      return true;
+    }
+    return false;
   };
 
   const component: BreathingComponent = {
@@ -94,7 +101,7 @@ export function createBreathingWidget(input: {
       return applyFrame(renderPanel(input.board(), input.jobs, input.cfg(), width), framesFor(frame), active);
     },
     invalidate(): void {
-      sync();
+      if (sync()) return;                                  // the stop transition already repainted
       host?.requestRender();
     },
     dispose(): void {

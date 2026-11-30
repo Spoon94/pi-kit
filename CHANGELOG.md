@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- **Running-row braille spinner** (`feat/breathing-light`, PR #17): the running task's icon animates through `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` while a job runs. Implemented through pi's widget **factory** form so the component is registered once and never rebuilt — this does not reintroduce the fullscreen flicker fixed in 0.1.0. New keys: `breathingLight` (`spin` default / `off`) and `breathingMs` (default 200, 100–2000). No interval exists when nothing is running, and `dispose()` clears it.
+
+### Changed
+
+- **Active-first panel** (PR #16): rows are ordered `head → in_progress/running → pending → done summary → parked → merged fold/overflow`. Running rows are allocated first and can no longer be squeezed off-screen by accumulated parked tasks.
+- **Parked folding is budget-driven**: spare rows expand parked tasks (newest first); the rest collapse into a single row `⚠ N parked · newest #id <reason>`, sharing one row with the overflow hint so the same tasks are never counted twice.
+- **`maxWidgetLines` default 12 → 9**: `renderPanel` returns `rows + [""]`, exactly pi's 10-row widget cap, so pi's own `... (widget truncated)` no longer hides content.
+- The `（/todos）` suffix is never truncated, so the full board stays reachable at any terminal width.
+
 ## [0.1.0] - 2026-11-28
 
 ### Added

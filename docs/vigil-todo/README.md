@@ -55,6 +55,14 @@ reverify todo({action:"verify", id})
 | `/todos` | Every task with exit code + fingerprint drill-down |
 | `/bg` | Job list; `/bg k <id>` confirms a two-step chain cancel; `/bg tail <id>` shows the log tail |
 
+## Panel
+
+Rows are ordered **active first**: `head → in_progress/running → pending → done summary → parked → fold/overflow`. A running task is allocated before anything else, so accumulated parked tasks can no longer push it off-screen.
+
+Parked tasks expand while rows are spare (newest first) and otherwise fold into one line — `⚠ N parked · newest #id <reason>` — which shares a row with the overflow hint, so the same tasks are never counted twice. The `（/todos）` suffix is never truncated, keeping the full board reachable at any width.
+
+While a job runs, the running row's icon animates through `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`. The widget is registered through pi's factory form, so the component is **not rebuilt** on each frame (this is what avoids the fullscreen flicker that per-second `setWidget` calls used to cause). No interval exists when nothing runs. Set `breathingLight: "off"` for a static `◐`, or tune the frame rate with `breathingMs`.
+
 The status bar always shows `vigil ● N jobs` / `vigil ⚠ N parked` / `vigil ⏸ halted` / `vigil ✓ done/total`, and clears when idle.
 
 Tab completion: `/vigil-todo` and `/vt` complete `halt`/`resume`/`doctor`/`clear` (`clear ` then completes the three scopes completed/deleted/settled); `/bg` completes `k`/`tail`, then current job ids after a space (cancellable jobs first, max 50); `/todos` has no candidates.
@@ -78,11 +86,13 @@ Priority: `~/.config/pi-kit/config.json` → `pi.getSettings().vigilTodo` → `p
 | `completedTtlMs` | 7 days (plus a hard cap of 2000 terminal records to keep the sidecar bounded) |
 | `taskRetentionMs` | 0 (automatic cleanup off) |
 | `tailLines` / `maxTailBytes` | 20 / 8192 |
-| `maxWidgetLines` | 12 |
+| `maxWidgetLines` | 9 (matches pi's 10-row widget cap) |
 | `wakeMergeMs` | 250 |
 | `notifyRetryMs` | 10min |
 | `collapseKey` / `haltKey` | collapse key / one-key halt key (default `alt+h`, `off` disables) |
 | `onboardingPrompt` | `live` (default; first-run message + board digest), `once` (message only), `off` (nothing) |
+| `breathingLight` | `spin` (default; braille spinner on the running row), `off` (static `◐`, no timer) |
+| `breathingMs` | 200 (spinner frame interval, 100–2000 ms) |
 
 Full key contract, validation ranges, hot-reload matrix, and examples: [configuration.md](configuration.md). The onboarding base sentence can be overridden per project with `guidance.onboardingPromptText` (same priority chain).
 

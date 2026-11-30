@@ -5,14 +5,11 @@ import { renderPanel } from "./panel.js";
 
 /** Braille spinner frames (identical to pi-tui's loader default). */
 export const SPIN_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
-/** Retry marker: eight directional arrows rotate in one direction. */
-export const RETRY_FRAMES = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"] as const;
 /** Elapsed marker: six-step starburst pulse. */
 export const STAR_FRAMES = ["✧", "✶", "✷", "✸", "✹", "✺"] as const;
 
 export interface FrameIcons {
   spin: string;
-  retry: string;
   star: string;
 }
 
@@ -20,7 +17,6 @@ export interface FrameIcons {
 export function framesFor(frameIndex: number): FrameIcons {
   return {
     spin: SPIN_FRAMES[frameIndex % SPIN_FRAMES.length],
-    retry: RETRY_FRAMES[frameIndex % RETRY_FRAMES.length],
     star: STAR_FRAMES[frameIndex % STAR_FRAMES.length],
   };
 }
@@ -45,7 +41,6 @@ export function applyFrame(rows: string[], icons: FrameIcons, active = true): st
   return rows.map((row) => {
     let out = row;
     if (out.includes("◐")) out = out.replace("◐", icons.spin);
-    if (out.includes("↻")) out = out.replace("↻", icons.retry);
     if (out.includes("✶")) out = out.replace("✶", icons.star);
     return out;
   });

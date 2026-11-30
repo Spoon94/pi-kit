@@ -4,9 +4,9 @@
 
 ### Added
 
-- `vigil-todo` panel animation: the retry marker now rotates through eight directional arrows
-  (`↑ ↗ → ↘ ↓ ↙ ← ↖`) and the elapsed marker pulses through six starburst frames
-  (`✧ ✶ ✷ ✸ ✹ ✺`) on the same `breathingMs` beat as the braille spinner.
+- `vigil-todo` panel animation: the elapsed marker pulses through six starburst frames
+  (`✧ ✶ ✷ ✸ ✹ ✺`) on the same `breathingMs` beat as the braille spinner; the retry marker stays
+  static (`↻`) because a clockwise glyph already reads correctly.
 - 0.2.0 carry-over: three-icon breathing animation (braille spinner, retry rotation, elapsed pulse),
   `breathingLight` (`spin`/`off`) and `breathingMs` settings (shipped after the 0.2.0 cut).
 

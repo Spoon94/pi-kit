@@ -1814,7 +1814,7 @@ The running row shows a static `◐`. A per-frame `setWidget(string[])` would re
 | # | Rule |
 |---|---|
 | 1 | `src/vigil-todo/ui/breathing.ts` exports `createBreathingWidget({board, jobs, cfg})` returning a stable component plus a factory for `ctx.ui.setWidget`. |
-| 2 | `render(width)` recomputes rows through the existing `renderPanel` (no duplicated layout) and replaces `◐` with the current braille frame (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`) **only on rows that contain the running icon**. |
+| 2 | `render(width)` recomputes rows through the existing `renderPanel` (no duplicated layout) and swaps **three** running-row icons in one pass: `◐` → braille frame (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`), `↻` → `["↻","↺"]`, `✶` → `["✶","✧"]`. Each family cycles `frames[i % family.length]` from the same frame index; rows without those icons are byte-identical. |
 | 3 | A single `setInterval(breathingMs)` exists only while a job is running; when the last running job disappears the interval is cleared on the next `invalidate()`/`render()`. |
 | 4 | `dispose()` clears the interval and is idempotent. The extension disposes on collapse, empty board, session switch and shutdown. |
 | 5 | `refreshOverlay` calls `setWidget` only to register the factory (or to unmount); subsequent board changes call `invalidate()` and keep the `panelStamp` gate. `off` keeps the previous static diff path byte-for-byte. |
@@ -1832,3 +1832,9 @@ The running row shows a static `◐`. A per-frame `setWidget(string[])` would re
 | F197 | Config validation | `breathingMs` out of range → default; unknown `breathingLight` → `spin` |
 | F198 | Regression | F157–F191 unchanged |
 | F199 | Perf | A frame with 200 tasks (80 parked) renders in < 1 ms |
+| F200 | Running row with retry | `◐`, `↻`, `✶` all advance between frames; a row without retry only changes spin/star |
+| F201 | Frame wrapping | Retry/star cycle on length 2, braille on 10, independently of each other |
+| F202 | Non-running rows | Pending/parked/done rows identical to the static render in every frame |
+| F203 | `breathingLight: "off"` | All three icons stay static, no interval |
+| F204 | Regression | F157–F199 unchanged (single registration, dispose, no timer without running) |
+| F205 | Perf with icons | Three-icon frame with 200 tasks (80 parked) < 1 ms |

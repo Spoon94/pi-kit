@@ -5,6 +5,25 @@ import { renderPanel } from "./panel.js";
 
 /** Braille spinner frames (identical to pi-tui's loader default). */
 export const SPIN_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
+/** Retry marker: rotates back and forth. */
+export const RETRY_FRAMES = ["↻", "↺"] as const;
+/** Elapsed marker: filled/hollow star pulse. */
+export const STAR_FRAMES = ["✶", "✧"] as const;
+
+export interface FrameIcons {
+  spin: string;
+  retry: string;
+  star: string;
+}
+
+/** Each icon family cycles on its own length, all driven by the same frame index. */
+export function framesFor(frameIndex: number): FrameIcons {
+  return {
+    spin: SPIN_FRAMES[frameIndex % SPIN_FRAMES.length],
+    retry: RETRY_FRAMES[frameIndex % RETRY_FRAMES.length],
+    star: STAR_FRAMES[frameIndex % STAR_FRAMES.length],
+  };
+}
 
 export interface BreathingHost {
   requestRender(): void;
@@ -20,10 +39,16 @@ export function anyRunning(jobs: JobStore): boolean {
   return jobs.all().some((j) => j.status === "running");
 }
 
-/** Replace the running-row icon only; every other row is byte-identical. */
-export function applyFrame(rows: string[], icon: string, active: boolean): string[] {
+/** Swap the three running-row icons in one pass; every other row stays byte-identical. */
+export function applyFrame(rows: string[], icons: FrameIcons, active = true): string[] {
   if (!active) return rows;
-  return rows.map((row) => (row.includes("◐") ? row.replace("◐", icon) : row));
+  return rows.map((row) => {
+    let out = row;
+    if (out.includes("◐")) out = out.replace("◐", icons.spin);
+    if (out.includes("↻")) out = out.replace("↻", icons.retry);
+    if (out.includes("✶")) out = out.replace("✶", icons.star);
+    return out;
+  });
 }
 
 /**
@@ -66,7 +91,7 @@ export function createBreathingWidget(input: {
     render(width: number): string[] {
       const active = spinning();
       if (!active) stop();
-      return applyFrame(renderPanel(input.board(), input.jobs, input.cfg(), width), SPIN_FRAMES[frame], active);
+      return applyFrame(renderPanel(input.board(), input.jobs, input.cfg(), width), framesFor(frame), active);
     },
     invalidate(): void {
       sync();

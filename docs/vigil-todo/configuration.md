@@ -37,9 +37,13 @@ Each key is resolved independently: if the key appears at the highest layer with
 | `notifyRetryMs` | int | 1 | 86400000 (24h) | 600000 (10 min) | Immediate (next catch-up scan) |
 | `wakeMergeMs` | int | 0 | 60000 (1 min) | 250 | Immediate (next wake merge window) |
 | `elapsedGranularityMs` | int | 1000 | 3600000 (1 h) | 60000 (1 min) | Immediate (next panel render) |
+| `breathingLight` | string | — | — | `spin` / `off` | Immediate (next panel registration) |
+| `breathingMs` | int | 100 | 2000 | 200 | Immediate (next spinner interval) |
 | `onboardingPrompt` | string | — | — | `live` / `once` / `off` | Immediate (next `before_agent_start`) |
 
 `onboardingPrompt` controls the model-facing onboarding text injected through `before_agent_start`: `live` (default) adds a light board digest (current WIP plus the next actionable task) to the base sentence, `once` injects only the base sentence, and `off` injects nothing. An unknown value falls back to `live`. The base sentence can be replaced with `guidance.onboardingPromptText` (same priority chain as the rest of guidance).
+
+`breathingLight: "spin"` (default) animates the running row icon with a braille spinner while a job is running; `off` keeps the static `◐` and adds no timer. `breathingMs` sets the frame interval (100..2000 ms, default 200).
 
 `elapsedGranularityMs` controls how the live panel quantizes elapsed time: `60000` (default) renders `<1m` / `5m` / `1h 5m`, `1000` restores second-level `5m43s`. Coarser values mean the panel text (and therefore the TUI widget) changes less often; the wake message keeps its exact `3m12s` formatting regardless.
 

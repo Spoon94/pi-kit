@@ -35,6 +35,7 @@ import { createGuidanceLoader, DEFAULT_GUIDANCE, type ToolGuidance } from "../sr
 import { FIRST_RUN_MESSAGE, ONBOARDING_MESSAGE_TYPE, ONBOARDING_SECTION, createOnboardingCache } from "../src/vigil-todo/tool/onboarding.js";
 import { createOverlayController } from "../src/vigil-todo/ui/overlay.js";
 import { WIDGET_KEY, STATUS_KEY, panelStamp, renderDoctor, renderPanel, renderStatus, renderTodos, samePanelStamp } from "../src/vigil-todo/ui/panel.js";
+import { createBreathingWidget } from "../src/vigil-todo/ui/breathing.js";
 import { bgCompletions, panelCompletions, todosCompletions } from "../src/vigil-todo/ui/completions.js";
 import { clearRenudgeOnSettled, createAckTracker, markSent, resetOnUserInput } from "../src/vigil-todo/wake/ack.js";
 import { WAKE_CUSTOM_TYPE, composeWake } from "../src/vigil-todo/wake/compose.js";
@@ -86,6 +87,7 @@ export default function vigilTodo(pi: ExtensionAPI): void {
   let widgetSent = false;
   let lastWidgetKey: string | undefined;
   let uiStamp: ReturnType<typeof panelStamp> | undefined;
+  let liveWidget: ReturnType<typeof createBreathingWidget> | undefined;
   let onboardingMessageSent = false;
   let lastWakeSentAt: number | undefined;
   let mergeDeadline = 0;
@@ -166,7 +168,27 @@ export default function vigilTodo(pi: ExtensionAPI): void {
       ctx.ui.setStatus(STATUS_KEY, status);
       lastStatus = status; statusSent = true;
     }
-    const panel = collapsed ? undefined : (overlay.isRegistered() ? renderPanel(board, jobs, cfg, 100, now) : undefined);
+    // §27: while a job runs, hand pi a stable component (registered once) that owns the spin
+    // interval; everything else keeps the static string path and its diff cache.
+    const showPanel = !collapsed && overlay.isRegistered();
+    if (cfg.breathingLight === "spin" && showPanel && jobs.all().some((j) => j.status === "running")) {
+      if (!liveWidget) {
+        liveWidget = createBreathingWidget({ board: () => boards.get(sid), jobs, cfg: getCfg });
+        ctx.ui.setWidget(WIDGET_KEY, (tui: { requestRender(): void }) => liveWidget!.factory(tui));
+        widgetSent = true;
+        lastWidgetKey = "\u0000live";
+      } else {
+        liveWidget.invalidate();
+      }
+      return;
+    }
+    if (liveWidget) {
+      liveWidget.dispose();
+      liveWidget = undefined;
+      ctx.ui.setWidget(WIDGET_KEY, undefined);
+      widgetSent = false;
+    }
+    const panel = showPanel ? renderPanel(board, jobs, cfg, 100, now) : undefined;
     const key = panel === undefined ? "\u0000none" : panel.join("\n");
     if (!widgetSent || key !== lastWidgetKey) {
       ctx.ui.setWidget(WIDGET_KEY, panel);
@@ -891,6 +913,8 @@ export default function vigilTodo(pi: ExtensionAPI): void {
       if (mergeTimer) { clearTimeout(mergeTimer); mergeTimer = undefined; }
       saves.flush();
       if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
+    liveWidget?.dispose();
+    liveWidget = undefined;
       if (!sid) return;
       boards.evict(sid);
       recovered.clear();

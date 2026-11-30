@@ -562,6 +562,59 @@ it("F162 a session switch resets the diff cache and repaints identical content",
   expect(h.widgets.length).toBeGreaterThan(before);  // cache reset → repaint, even with same board
 });
 
+it("F192 a spinning widget is registered once and animates without rebuilding", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-ext-"));
+  setupJobs(cwd, [job({ id: "R", status: "running", endedAt: null, exitCode: null, exitCodeKnown: false, taskId: 1, pid: process.pid })]);
+  const b = emptyBoard();
+  b.tasks = [{ id: 1, subject: "run", status: "in_progress", inProgressSince: 0, jobs: ["R"] }];
+  b.nextId = 2;
+  const h = makeHarness(cwd, [snapshot(b)], true, "S", { hasUI: true });
+  vigilTodo(h.api);
+  await h.emit("session_start", { type: "session_start", reason: "startup" });
+
+  const registered = h.widgets.length;
+  const factory = h.widgetArgs.find((a) => typeof a === "function") as any;
+  expect(typeof factory).toBe("function");
+  const comp = factory({ requestRender: () => {} });
+  const first = comp.render(100);
+  for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(200);
+  expect(h.widgets.length).toBe(registered);           // component kept, never re-registered
+  const last = comp.render(100);
+  expect(last).not.toEqual(first);                     // the frame advanced
+  expect(last.some((r: string) => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/.test(r))).toBe(true);
+
+  // Collapsing unmounts the live component: dispose runs and the static (undefined) path follows.
+  const baselineTimers = vi.getTimerCount() - 1;
+  const collapseKey = Object.keys(Object.fromEntries(h.shortcuts)).find((k) => k !== "alt+h")!;
+  await h.shortcuts.get(collapseKey)!(h.ctx);
+  expect(h.widgetArgs.at(-1)).toBeUndefined();
+  expect(vi.getTimerCount()).toBeLessThanOrEqual(baselineTimers + 1);
+});
+
+it("F194b when the last running job ends the spinner interval is cleared", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-ext-"));
+  const running = job({ id: "R", status: "running", endedAt: null, exitCode: null, exitCodeKnown: false, taskId: 1, pid: process.pid });
+  setupJobs(cwd, [running]);
+  const b = emptyBoard();
+  b.tasks = [{ id: 1, subject: "run", status: "in_progress", inProgressSince: 0, jobs: ["R"] }];
+  b.nextId = 2;
+  const h = makeHarness(cwd, [snapshot(b)], true, "S", { hasUI: true });
+  vigilTodo(h.api);
+  await h.emit("session_start", { type: "session_start", reason: "startup" });
+  expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+  const store = createJobStore(runDir(cwd));
+  store.load();
+  store.put({ ...store.get("R")!, status: "completed", exitCode: 0, exitCodeKnown: true, endedAt: 1000 } as never);
+  store.save();
+  await h.emit("agent_settled", { type: "agent_settled" });   // refreshOverlay via tick
+  await vi.advanceTimersByTimeAsync(1000);
+  const spinnerTimers = vi.getTimerCount();
+  await h.emit("session_shutdown", { type: "session_shutdown" });
+  expect(vi.getTimerCount()).toBeLessThanOrEqual(spinnerTimers);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("F10: notifications for two sessions in the same cwd go to the right session each (MINOR #8)", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "vigil-ext-"));
   setupJobs(cwd, [

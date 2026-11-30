@@ -67,7 +67,7 @@ The status bar always shows `vigil ● N jobs` / `vigil ⚠ N parked` / `vigil �
 
 Tab completion: `/vigil-todo` and `/vt` complete `halt`/`resume`/`doctor`/`clear` (`clear ` then completes the three scopes completed/deleted/settled); `/bg` completes `k`/`tail`, then current job ids after a space (cancellable jobs first, max 50); `/todos` has no candidates.
 
-While a job runs, the panel animates three icons on the `breathingMs` beat (default 200 ms): `◐` braille spinner, `↻`/`↺` retry rotation and `✶`/`✧` elapsed pulse. `breathingLight: "off"` restores the static icons and adds no timer.
+While a job runs, the panel animates three icons on the `breathingMs` beat (default 200 ms): `◐` braille spinner (10 frames), `↻` eight-direction arrow rotation and `✶` six-frame starburst pulse. The running row keeps `✶ <elapsed>` and `↻ retry N/M` intact even when the subject is long: only the head is truncated. `breathingLight: "off"` restores the static icons and adds no timer.
 
 Collapse shortcut defaults to `ctrl+shift+t`; the one-key halt defaults to `alt+h` (both accept `off`; `/reload` required).
 

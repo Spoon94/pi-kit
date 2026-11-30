@@ -139,8 +139,8 @@ it("F200 all three icons advance together; a row without retry only changes spin
   expect(r1).toContain(SPIN_FRAMES[1]);
   expect(r1).toContain(RETRY_FRAMES[1]);
   expect(r1).toContain(STAR_FRAMES[1]);
-  expect(r0).toContain("↻ retry 2/6");
-  expect(r1).toContain("↺ retry 2/6");
+  expect(r0).toContain("↑ retry 2/6");
+  expect(r1).toContain("↗ retry 2/6");
 });
 
 it("F201 the frame families cycle on their own lengths without crossing frames", () => {
@@ -151,7 +151,8 @@ it("F201 the frame families cycle on their own lengths without crossing frames",
     expect(icons.star).toBe(STAR_FRAMES[i % STAR_FRAMES.length]);
   }
   expect(framesFor(10).spin).toBe(SPIN_FRAMES[0]);
-  expect(framesFor(10).retry).toBe(RETRY_FRAMES[0]);
+  expect(framesFor(8).retry).toBe(RETRY_FRAMES[0]);
+  expect(framesFor(6).star).toBe(STAR_FRAMES[0]);
 });
 
 it("F202 pending, parked and done rows are identical in every frame", () => {
@@ -164,7 +165,7 @@ it("F202 pending, parked and done rows are identical in every frame", () => {
   }
 });
 
-it("F203 off keeps all three icons static and creates no interval", () => {
+it("F203/F208 off keeps all three icons static and creates no interval", () => {
   vi.useFakeTimers();
   const { jobs, board } = runningBoard();
   const off = { ...DEFAULTS, breathingLight: "off" as const };
@@ -176,12 +177,13 @@ it("F203 off keeps all three icons static and creates no interval", () => {
   expect(text).toContain("◐");
   expect(text).toContain("↻ retry 2/6");
   expect(text).toContain("✶");
-  expect(text).not.toContain(RETRY_FRAMES[1]);
+  expect(text).not.toContain("↑ retry");
   expect(vi.getTimerCount()).toBe(baseline);
   w.dispose();
 });
 
-it("F205 a three-icon frame stays under 1ms with 200 tasks (80 parked)", () => {
+// F213: the three-icon frame (after suffix protection) is the same <1ms gate as F205.
+it("F205/F213 a three-icon frame stays under 1ms with 200 tasks (80 parked)", () => {
   const { jobs } = runningBoard();
   const tasks: Task[] = [];
   for (let i = 1; i <= 200; i++) {
@@ -201,4 +203,54 @@ it("F205 a three-icon frame stays under 1ms with 200 tasks (80 parked)", () => {
   comp.dispose();
 });
 
-// F204: F157-F199 (registration, dispose, no-timer-without-running, stamp gate) are untouched.
+// F204/F212: F157-F205 (registration, dispose, no-timer-without-running, stamp gate, layout) are untouched.
+
+it("F206 retry rotates through eight arrows and the star walks six frames", () => {
+  const { jobs, board } = runningBoard();
+  const rows = renderPanel(board, jobs, DEFAULTS, 100, 5 * 60_000);
+  const seenRetry = new Set<string>();
+  const seenStar = new Set<string>();
+  for (let i = 0; i < 8; i++) {
+    const row = applyFrame(rows, framesFor(i)).find((r) => r.includes("training"))!;
+    seenRetry.add(row.match(/([^\s]) retry/)![1]);
+    seenStar.add(row.match(/· ([^\s]) 5m/)![1]);
+  }
+  expect([...seenRetry]).toEqual(Array.from(RETRY_FRAMES));
+  expect(seenRetry.has("↻")).toBe(false);
+  expect(seenRetry.has("↺")).toBe(false);
+  for (let i = 0; i < 6; i++) expect(STAR_FRAMES).toContain(framesFor(i).star);
+  expect(new Set([0, 1, 2, 3, 4, 5].map((i) => framesFor(i).star)).size).toBe(6);
+});
+
+it("F207 the three families wrap independently (10/8/6)", () => {
+  for (let i = 0; i < 24; i++) {
+    const icons = framesFor(i);
+    expect(icons.spin).toBe(SPIN_FRAMES[i % 10]);
+    expect(icons.retry).toBe(RETRY_FRAMES[i % 8]);
+    expect(icons.star).toBe(STAR_FRAMES[i % 6]);
+  }
+  expect(framesFor(120).spin).toBe(SPIN_FRAMES[0]);          // 120 % 10
+  expect(framesFor(120).retry).toBe(RETRY_FRAMES[0]);        // 120 % 8
+  expect(framesFor(120).star).toBe(STAR_FRAMES[0]);          // 120 % 6
+});
+
+it("F211 leaving the running state repaints exactly once and stays idempotent", () => {
+  vi.useFakeTimers();
+  const { jobs, board } = boardWith(true);
+  const host = { requestRender: vi.fn() };
+  const w = createBreathingWidget({ board: () => board, jobs, cfg: () => DEFAULTS });
+  w.factory(host);
+  expect(vi.getTimerCount()).toBeGreaterThan(0);
+  host.requestRender.mockClear();
+
+  jobs.put(job({ status: "completed", endedAt: 1 }));
+  w.invalidate();                                        // running -> none
+  expect(host.requestRender).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+
+  w.component.render(100);                               // stays stopped: renders do not re-trigger
+  w.component.render(100);
+  expect(host.requestRender).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+  w.dispose();
+});

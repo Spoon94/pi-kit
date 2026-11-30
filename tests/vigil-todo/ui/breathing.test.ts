@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { emptyBoard, type Task } from "../../../src/vigil-todo/board/types.js";
 import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
-import { SPIN_FRAMES, anyRunning, applyFrame, createBreathingWidget } from "../../../src/vigil-todo/ui/breathing.js";
+import { RETRY_FRAMES, SPIN_FRAMES, STAR_FRAMES, anyRunning, applyFrame, createBreathingWidget, framesFor } from "../../../src/vigil-todo/ui/breathing.js";
 import { renderPanel } from "../../../src/vigil-todo/ui/panel.js";
 
 const job = (o: Record<string, unknown> = {}) => ({
@@ -36,8 +36,8 @@ it("F193 frames advance and only the running row icon changes", () => {
   const w = createBreathingWidget({ board: () => board, jobs, cfg: () => DEFAULTS });
   const tui = { requestRender: vi.fn() };
   const comp = w.factory(tui);
-  const still = applyFrame(renderPanel(board, jobs, DEFAULTS, 100, 0), "X", true);
-  expect(still.some((r) => r.includes("X"))).toBe(true);
+  const still = applyFrame(renderPanel(board, jobs, DEFAULTS, 100, 0), framesFor(0), true);
+  expect(still.some((r) => r.includes(SPIN_FRAMES[0]))).toBe(true);
   for (let i = 0; i < SPIN_FRAMES.length + 2; i++) vi.advanceTimersByTime(DEFAULTS.breathingMs);
   expect(w.frame()).toBe((SPIN_FRAMES.length + 2) % SPIN_FRAMES.length);
   expect(tui.requestRender).toHaveBeenCalledTimes(SPIN_FRAMES.length + 2);
@@ -111,3 +111,94 @@ it("F199 a spinner frame renders 200 tasks (80 parked) well under 1ms", () => {
   expect(median).toBeLessThan(1);
   comp.dispose();
 });
+
+const runningBoard = () => {
+  const jobs = createJobStore(mkdtempSync(join(tmpdir(), "vigil-icons-")));
+  jobs.put(job({ attempt: 2 }));
+  const b = emptyBoard();
+  b.tasks = [
+    { id: 1, subject: "training", status: "in_progress", inProgressSince: 0, jobs: ["bg_a"] } as Task,
+    { id: 2, subject: "wait", status: "pending" } as Task,
+    { id: 3, subject: "paused", status: "parked", park: { reason: "r", at: 1, from: "pending" } } as Task,
+    { id: 4, subject: "done", status: "completed" } as Task,
+  ];
+  b.nextId = 5;
+  return { jobs, board: b };
+};
+
+it("F200 all three icons advance together; a row without retry only changes spin and star", () => {
+  const { jobs, board } = runningBoard();
+  const rows = renderPanel(board, jobs, DEFAULTS, 100, 5 * 60_000);
+  const f0 = applyFrame(rows, framesFor(0));
+  const f1 = applyFrame(rows, framesFor(1));
+  const r0 = f0.find((r) => r.includes("training"))!;
+  const r1 = f1.find((r) => r.includes("training"))!;
+  expect(r0).toContain(SPIN_FRAMES[0]);
+  expect(r0).toContain(RETRY_FRAMES[0]);
+  expect(r0).toContain(STAR_FRAMES[0]);
+  expect(r1).toContain(SPIN_FRAMES[1]);
+  expect(r1).toContain(RETRY_FRAMES[1]);
+  expect(r1).toContain(STAR_FRAMES[1]);
+  expect(r0).toContain("↻ retry 2/6");
+  expect(r1).toContain("↺ retry 2/6");
+});
+
+it("F201 the frame families cycle on their own lengths without crossing frames", () => {
+  for (let i = 0; i < 13; i++) {
+    const icons = framesFor(i);
+    expect(icons.spin).toBe(SPIN_FRAMES[i % SPIN_FRAMES.length]);
+    expect(icons.retry).toBe(RETRY_FRAMES[i % RETRY_FRAMES.length]);
+    expect(icons.star).toBe(STAR_FRAMES[i % STAR_FRAMES.length]);
+  }
+  expect(framesFor(10).spin).toBe(SPIN_FRAMES[0]);
+  expect(framesFor(10).retry).toBe(RETRY_FRAMES[0]);
+});
+
+it("F202 pending, parked and done rows are identical in every frame", () => {
+  const { jobs, board } = runningBoard();
+  const rows = renderPanel(board, jobs, DEFAULTS, 100, 5 * 60_000);
+  const staticRows = rows.filter((r) => !r.includes("training"));
+  for (let i = 0; i < 10; i++) {
+    const framed = applyFrame(rows, framesFor(i));
+    expect(framed.filter((r) => !r.includes("training"))).toEqual(staticRows);
+  }
+});
+
+it("F203 off keeps all three icons static and creates no interval", () => {
+  vi.useFakeTimers();
+  const { jobs, board } = runningBoard();
+  const off = { ...DEFAULTS, breathingLight: "off" as const };
+  const baseline = vi.getTimerCount();
+  const w = createBreathingWidget({ board: () => board, jobs, cfg: () => off });
+  const icons = framesFor(3);
+  const still = applyFrame(renderPanel(board, jobs, off, 100), icons, false);
+  const text = still.join("\n");
+  expect(text).toContain("◐");
+  expect(text).toContain("↻ retry 2/6");
+  expect(text).toContain("✶");
+  expect(text).not.toContain(RETRY_FRAMES[1]);
+  expect(vi.getTimerCount()).toBe(baseline);
+  w.dispose();
+});
+
+it("F205 a three-icon frame stays under 1ms with 200 tasks (80 parked)", () => {
+  const { jobs } = runningBoard();
+  const tasks: Task[] = [];
+  for (let i = 1; i <= 200; i++) {
+    if (i === 1) tasks.push({ id: i, subject: "training", status: "in_progress", inProgressSince: 0, jobs: ["bg_a"] } as Task);
+    else if (i <= 120) tasks.push({ id: i, subject: `p${i}`, status: "pending" } as Task);
+    else tasks.push({ id: i, subject: `k${i}`, status: "parked", park: { reason: "r", at: 1, from: "pending" } } as Task);
+  }
+  const board = { ...emptyBoard(), tasks, nextId: 201 };
+  const w = createBreathingWidget({ board: () => board, jobs, cfg: () => DEFAULTS });
+  const comp = w.factory({ requestRender: () => {} });
+  const run = (): number => { const t0 = performance.now(); comp.render(100); return performance.now() - t0; };
+  run(); run();
+  const times = Array.from({ length: 40 }, run).sort((a, b) => a - b);
+  const median = times[Math.floor(times.length / 2)];
+  console.log(`three-icon frame 200 tasks: median ${median.toFixed(4)} ms (max ${times.at(-1)!.toFixed(4)})`);
+  expect(median).toBeLessThan(1);
+  comp.dispose();
+});
+
+// F204: F157-F199 (registration, dispose, no-timer-without-running, stamp gate) are untouched.

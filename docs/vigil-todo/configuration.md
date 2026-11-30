@@ -43,7 +43,7 @@ Each key is resolved independently: if the key appears at the highest layer with
 
 `onboardingPrompt` controls the model-facing onboarding text injected through `before_agent_start`: `live` (default) adds a light board digest (current WIP plus the next actionable task) to the base sentence, `once` injects only the base sentence, and `off` injects nothing. An unknown value falls back to `live`. The base sentence can be replaced with `guidance.onboardingPromptText` (same priority chain as the rest of guidance).
 
-`breathingLight: "spin"` (default) animates the running row icon with a braille spinner while a job is running; `off` keeps the static `◐` and adds no timer. `breathingMs` sets the frame interval (100..2000 ms, default 200).
+`breathingLight: "spin"` (default) animates the running row icons while a job is running: `◐` braille spinner, `↻`/`↺` retry rotation, `✶`/`✧` elapsed pulse (all on the same `breathingMs` beat); `off` keeps the static `◐` and adds no timer. `breathingMs` sets the frame interval (100..2000 ms, default 200).
 
 `elapsedGranularityMs` controls how the live panel quantizes elapsed time: `60000` (default) renders `<1m` / `5m` / `1h 5m`, `1000` restores second-level `5m43s`. Coarser values mean the panel text (and therefore the TUI widget) changes less often; the wake message keeps its exact `3m12s` formatting regardless.
 

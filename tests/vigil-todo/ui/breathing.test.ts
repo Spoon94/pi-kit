@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { emptyBoard, type Task } from "../../../src/vigil-todo/board/types.js";
 import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
-import { RETRY_FRAMES, SPIN_FRAMES, STAR_FRAMES, anyRunning, applyFrame, createBreathingWidget, framesFor } from "../../../src/vigil-todo/ui/breathing.js";
+import { SPIN_FRAMES, STAR_FRAMES, anyRunning, applyFrame, createBreathingWidget, framesFor } from "../../../src/vigil-todo/ui/breathing.js";
 import { renderPanel } from "../../../src/vigil-todo/ui/panel.js";
 
 const job = (o: Record<string, unknown> = {}) => ({
@@ -126,7 +126,7 @@ const runningBoard = () => {
   return { jobs, board: b };
 };
 
-it("F200 all three icons advance together; a row without retry only changes spin and star", () => {
+it("F200 spin and star advance together; the retry icon stays static", () => {
   const { jobs, board } = runningBoard();
   const rows = renderPanel(board, jobs, DEFAULTS, 100, 5 * 60_000);
   const f0 = applyFrame(rows, framesFor(0));
@@ -134,24 +134,22 @@ it("F200 all three icons advance together; a row without retry only changes spin
   const r0 = f0.find((r) => r.includes("training"))!;
   const r1 = f1.find((r) => r.includes("training"))!;
   expect(r0).toContain(SPIN_FRAMES[0]);
-  expect(r0).toContain(RETRY_FRAMES[0]);
+  expect(r0).toContain("↻ retry 2/6");
   expect(r0).toContain(STAR_FRAMES[0]);
   expect(r1).toContain(SPIN_FRAMES[1]);
-  expect(r1).toContain(RETRY_FRAMES[1]);
+  expect(r1).toContain("↻ retry 2/6");      // never replaced by a frame
   expect(r1).toContain(STAR_FRAMES[1]);
-  expect(r0).toContain("↑ retry 2/6");
-  expect(r1).toContain("↗ retry 2/6");
+  expect(r0).toContain("↻ retry 2/6");
+  expect(r1).toContain("↻ retry 2/6");
 });
 
 it("F201 the frame families cycle on their own lengths without crossing frames", () => {
   for (let i = 0; i < 13; i++) {
     const icons = framesFor(i);
     expect(icons.spin).toBe(SPIN_FRAMES[i % SPIN_FRAMES.length]);
-    expect(icons.retry).toBe(RETRY_FRAMES[i % RETRY_FRAMES.length]);
     expect(icons.star).toBe(STAR_FRAMES[i % STAR_FRAMES.length]);
   }
   expect(framesFor(10).spin).toBe(SPIN_FRAMES[0]);
-  expect(framesFor(8).retry).toBe(RETRY_FRAMES[0]);
   expect(framesFor(6).star).toBe(STAR_FRAMES[0]);
 });
 
@@ -177,7 +175,7 @@ it("F203/F208 off keeps all three icons static and creates no interval", () => {
   expect(text).toContain("◐");
   expect(text).toContain("↻ retry 2/6");
   expect(text).toContain("✶");
-  expect(text).not.toContain("↑ retry");
+  expect(text).toContain("↻ retry 2/6");
   expect(vi.getTimerCount()).toBe(baseline);
   w.dispose();
 });
@@ -205,32 +203,28 @@ it("F205/F213 a three-icon frame stays under 1ms with 200 tasks (80 parked)", ()
 
 // F204/F212: F157-F205 (registration, dispose, no-timer-without-running, stamp gate, layout) are untouched.
 
-it("F206 retry rotates through eight arrows and the star walks six frames", () => {
+it("F206 the retry icon is static while the star walks six frames", () => {
   const { jobs, board } = runningBoard();
   const rows = renderPanel(board, jobs, DEFAULTS, 100, 5 * 60_000);
   const seenRetry = new Set<string>();
   const seenStar = new Set<string>();
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 12; i++) {
     const row = applyFrame(rows, framesFor(i)).find((r) => r.includes("training"))!;
     seenRetry.add(row.match(/([^\s]) retry/)![1]);
     seenStar.add(row.match(/· ([^\s]) 5m/)![1]);
   }
-  expect([...seenRetry]).toEqual(Array.from(RETRY_FRAMES));
-  expect(seenRetry.has("↻")).toBe(false);
-  expect(seenRetry.has("↺")).toBe(false);
-  for (let i = 0; i < 6; i++) expect(STAR_FRAMES).toContain(framesFor(i).star);
-  expect(new Set([0, 1, 2, 3, 4, 5].map((i) => framesFor(i).star)).size).toBe(6);
+  expect([...seenRetry]).toEqual(["↻"]);                  // retry never animates
+  expect(seenStar.size).toBe(6);
+  expect([...seenStar].sort()).toEqual([...STAR_FRAMES].sort());
 });
 
 it("F207 the three families wrap independently (10/8/6)", () => {
   for (let i = 0; i < 24; i++) {
     const icons = framesFor(i);
     expect(icons.spin).toBe(SPIN_FRAMES[i % 10]);
-    expect(icons.retry).toBe(RETRY_FRAMES[i % 8]);
     expect(icons.star).toBe(STAR_FRAMES[i % 6]);
   }
   expect(framesFor(120).spin).toBe(SPIN_FRAMES[0]);          // 120 % 10
-  expect(framesFor(120).retry).toBe(RETRY_FRAMES[0]);        // 120 % 8
   expect(framesFor(120).star).toBe(STAR_FRAMES[0]);          // 120 % 6
 });
 

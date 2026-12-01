@@ -6,8 +6,8 @@ import { applyCleanup, markPurged, planCleanup, retentionCandidates } from "../.
 import { applyMutation } from "../../../src/vigil-todo/board/reducer.js";
 import { emptyBoard, type BoardState, type Task } from "../../../src/vigil-todo/board/types.js";
 import type { JobFacts, RuleContext } from "../../../src/vigil-todo/board/invariants.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
 
 const facts = (running: number[] = [], backoff: number[] = []): JobFacts => ({

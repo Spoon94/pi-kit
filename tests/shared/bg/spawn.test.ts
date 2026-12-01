@@ -2,8 +2,8 @@ import { chmodSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { spawnJob, readStartStamp, takeChild, trackSpawned } from "../../../src/vigil-todo/jobs/spawn.js";
-import { createMonitor } from "../../../src/vigil-todo/jobs/monitor.js";
+import { spawnJob, readStartStamp, takeChild, trackSpawned } from "../../../src/shared/bg/spawn.js";
+import { createMonitor } from "../../../src/shared/bg/monitor.js";
 
 const dir = () => mkdtempSync(join(tmpdir(), "vigil-spawn-"));
 

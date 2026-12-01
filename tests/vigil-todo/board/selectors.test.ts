@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { emptyBoard, type Evidence, type Task } from "../../../src/vigil-todo/board/types.js";
 import { completedSummary, selectNext, wipCount } from "../../../src/vigil-todo/board/selectors.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 
 const t = (id: number, o: Partial<Task> = {}): Task => ({ id, subject: `t${id}`, status: "pending", ...o });
 const b = (tasks: Task[]) => ({ ...emptyBoard(), tasks, nextId: tasks.length + 1 });

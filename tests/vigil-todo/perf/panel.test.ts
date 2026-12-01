@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { emptyBoard, type Task } from "../../../src/vigil-todo/board/types.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
 import { renderPanel } from "../../../src/vigil-todo/ui/panel.js";
 

@@ -2,9 +2,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { createMonitor } from "../../../src/vigil-todo/jobs/monitor.js";
-import { spawnJob } from "../../../src/vigil-todo/jobs/spawn.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import { createMonitor } from "../../../src/shared/bg/monitor.js";
+import { spawnJob } from "../../../src/shared/bg/spawn.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 
 const gc = (globalThis as { gc?: () => void }).gc;
 const handles = (): number => (process as unknown as { _getActiveHandles(): unknown[] })._getActiveHandles().length;

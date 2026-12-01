@@ -1,6 +1,6 @@
 import type { JobFacts } from "./invariants.js";
 import type { BoardState, Task } from "./types.js";
-import type { JobStore } from "../jobs/store.js";
+import type { JobStore } from "../../shared/bg/store.js";
 
 export type ClearScope = "completed" | "deleted" | "settled" | "all";
 export interface CleanupPlan { remove: number[]; skipped: number[]; error?: string }

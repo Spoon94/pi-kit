@@ -16,10 +16,10 @@ vi.mock("../../../src/vigil-todo/lib/tail.js", async (importOriginal) => {
 });
 
 import { emptyBoard } from "../../../src/vigil-todo/board/types.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
 import { composeWake } from "../../../src/vigil-todo/wake/compose.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 
 it("P1 50-chain wake stops reading logs once the output budget is spent", () => {
   const dir = mkdtempSync(join(tmpdir(), "wake-budget-"));

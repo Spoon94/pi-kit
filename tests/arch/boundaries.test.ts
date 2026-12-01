@@ -48,11 +48,21 @@ it("permanent negative: a board probe importing pi is detected", () => {
   }
 });
 
-it("jobs/ must not import bind/wake/ui/tool (the job subsystem knows nothing about orchestration)", () => {
+it("shared/bg must not import bind/wake/ui/tool (the job subsystem knows nothing about orchestration)", () => {
   const bad: string[] = [];
-  for (const f of walk(join(ROOT, "src/vigil-todo/jobs"))) {
+  for (const f of walk(join(ROOT, "src/shared/bg"))) {
     for (const spec of importsOf(f)) {
       if (/\/(bind|wake|ui|tool)\//.test(spec)) bad.push(`${f} → ${spec}`);
+    }
+  }
+  expect(bad).toEqual([]);
+});
+
+it("shared/bg must stay board-agnostic: no pi import and no vigil-todo/board dependency", () => {
+  const bad: string[] = [];
+  for (const f of walk(join(ROOT, "src/shared/bg"))) {
+    for (const spec of importsOf(f)) {
+      if (spec.includes("@earendil-works") || spec.includes("vigil-todo/board")) bad.push(`${f} → ${spec}`);
     }
   }
   expect(bad).toEqual([]);

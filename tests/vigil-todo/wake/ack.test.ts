@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { emptyBoard } from "../../../src/vigil-todo/board/types.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 import { ackByWakeId, ackPendingBoundary, clearRenudgeOnSettled, createAckTracker, markSent, resetOnUserInput } from "../../../src/vigil-todo/wake/ack.js";
 import { WAKE_CUSTOM_TYPE } from "../../../src/vigil-todo/wake/compose.js";
 

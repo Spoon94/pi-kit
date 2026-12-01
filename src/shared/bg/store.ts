@@ -1,6 +1,6 @@
 import { mkdirSync, realpathSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import { quarantine, readJsonSafe, writeJsonAtomic } from "../lib/atomic.js";
+import { quarantine, readJsonSafe, writeJsonAtomic } from "./atomic.js";
 import type { Job } from "./types.js";
 
 export function projectHash(cwd: string): string {

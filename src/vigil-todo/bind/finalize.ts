@@ -1,7 +1,7 @@
 import { appendEvidence } from "../board/evidence.js";
 import type { BoardStore } from "../board/store.js";
-import { chainTerminated, isReverifyBranch, terminalJob } from "../jobs/chain.js";
-import type { JobStore } from "../jobs/store.js";
+import { chainTerminated, isReverifyBranch, terminalJob } from "../../shared/bg/chain.js";
+import type { JobStore } from "../../shared/bg/store.js";
 
 /** Step 1: chain-level finalize; authoritative in the sidecar, any session may do it, idempotent. */
 function finalizeChainCore(rootId: string, jobs: JobStore, now: number, note: string, ok: boolean): boolean {

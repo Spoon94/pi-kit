@@ -1,4 +1,6 @@
+import type { JobFacts } from "../../shared/bg/types.js";
 import type { BoardState, Status, Task } from "./types.js";
+export type { JobFacts };
 
 export const TRANSITIONS: Record<Status, ReadonlySet<Status>> = {
   pending: new Set<Status>(["in_progress", "parked", "completed", "deleted"]),
@@ -12,12 +14,6 @@ export function isTransitionValid(from: Status, to: Status): boolean {
   return from === to || TRANSITIONS[from].has(to);
 }
 
-export interface JobFacts {
-  hasRunning(taskId: number): boolean;
-  hasBackoff(taskId: number): boolean;
-  startedAt(ref: string): number | undefined;
-  exists(jobId: string): boolean;
-}
 export interface RuleContext { wipLimit: number; facts: JobFacts; now: number }
 export interface UpdateParams {
   id: number; status?: Status; reason?: string;

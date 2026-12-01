@@ -2,9 +2,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
-import { jobFactsOf } from "../../../src/vigil-todo/jobs/facts.js";
+import type { Job } from "../../../src/shared/bg/types.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
+import { jobFactsOf } from "../../../src/shared/bg/facts.js";
 
 const j = (id: string, o: Partial<Job> = {}): Job => ({
   id, label: id, command: "true", logPath: `/tmp/${id}.log`, cwd: "/tmp", pid: 1,

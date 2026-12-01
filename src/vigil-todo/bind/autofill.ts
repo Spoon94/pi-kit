@@ -1,10 +1,10 @@
 import { appendEvidence, completionGate, recordFailure } from "../board/evidence.js";
 import type { BoardStore } from "../board/store.js";
 import type { Evidence, Task } from "../board/types.js";
-import { canRetry, canReverify, retryDelayMs } from "../jobs/chain.js";
-import { jobFactsOf } from "../jobs/facts.js";
-import type { SpawnRequest } from "../jobs/spawn.js";
-import type { JobStore } from "../jobs/store.js";
+import { canRetry, canReverify, retryDelayMs } from "../../shared/bg/chain.js";
+import { jobFactsOf } from "../../shared/bg/facts.js";
+import type { SpawnRequest } from "../../shared/bg/spawn.js";
+import type { JobStore } from "../../shared/bg/store.js";
 import type { VigilConfig } from "../lib/config.js";
 import { classifyOverlap, verdictAt } from "../lib/fingerprint.js";
 import { sanitizeTerminalText } from "../lib/sanitize.js";

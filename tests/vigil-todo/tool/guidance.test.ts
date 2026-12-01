@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { emptyBoard } from "../../../src/vigil-todo/board/types.js";
 import type { RuleContext } from "../../../src/vigil-todo/board/invariants.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
 import {
   createBgKillTool, createBgListTool, createBgRunTool, createTodoTool, type ToolDeps,

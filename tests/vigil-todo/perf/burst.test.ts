@@ -4,12 +4,12 @@ import { join } from "node:path";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import vigilTodo from "../../../extensions/vigil-todo.js";
 import { emptyBoard } from "../../../src/vigil-todo/board/types.js";
-import { createJobStore, runDir } from "../../../src/vigil-todo/jobs/store.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import { createJobStore, runDir } from "../../../src/shared/bg/store.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 
 const counter = vi.hoisted(() => ({ writes: 0 }));
-vi.mock("../../../src/vigil-todo/lib/atomic.js", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("../../../src/vigil-todo/lib/atomic.js")>();
+vi.mock("../../../src/shared/bg/atomic.js", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../../../src/shared/bg/atomic.js")>();
   return {
     ...mod,
     writeJsonAtomic: (path: string, value: unknown) => {

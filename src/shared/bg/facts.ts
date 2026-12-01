@@ -1,4 +1,4 @@
-import type { JobFacts } from "../board/invariants.js";
+import type { JobFacts } from "./types.js";
 import type { JobStore } from "./store.js";
 
 /** Sole JobFacts implementation: board sees job facts only through this interface. */

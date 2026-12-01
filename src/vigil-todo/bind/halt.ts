@@ -1,7 +1,7 @@
 import type { BoardStore } from "../board/store.js";
 import type { BoardState } from "../board/types.js";
 import { DEFAULTS } from "../lib/config.js";
-import type { JobStore } from "../jobs/store.js";
+import type { JobStore } from "../../shared/bg/store.js";
 
 export interface HaltDeps {
   boards: BoardStore; jobs: JobStore; now: number; sessionId: string;

@@ -5,8 +5,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { autofillJob, type AutofillDeps } from "../../../src/vigil-todo/bind/autofill.js";
 import { createBoardStore } from "../../../src/vigil-todo/board/store.js";
 import { emptyBoard, type Task } from "../../../src/vigil-todo/board/types.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
 
 let deps: AutofillDeps;

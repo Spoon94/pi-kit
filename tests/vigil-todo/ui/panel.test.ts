@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { emptyBoard, type Evidence, type Task } from "../../../src/vigil-todo/board/types.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
+import type { Job } from "../../../src/shared/bg/types.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
 import { layoutRows, renderDoctor, renderPanel, renderStatus, renderTodos } from "../../../src/vigil-todo/ui/panel.js";
 

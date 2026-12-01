@@ -2,10 +2,10 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { canRetry, canReverify, chainJobs, chainTerminated, isReverifyBranch, nextAttempt, retryDelayMs, terminalJob } from "../../../src/vigil-todo/jobs/chain.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
+import { canRetry, canReverify, chainJobs, chainTerminated, isReverifyBranch, nextAttempt, retryDelayMs, terminalJob } from "../../../src/shared/bg/chain.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 
 const store = () => createJobStore(mkdtempSync(join(tmpdir(), "vigil-chain-")));
 const j = (id: string, o: Partial<Job> = {}): Job => ({

@@ -1,10 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { createMonitor, recoverJobs, recoveredExit } from "../../../src/vigil-todo/jobs/monitor.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
+import { createMonitor, recoverJobs, recoveredExit } from "../../../src/shared/bg/monitor.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 
 const base = (o: Partial<Job> = {}): Job => ({
   id: "bg_a", label: "a", command: "true", logPath: "/tmp/a.log", cwd: "/tmp", pid: 999_999,
@@ -95,7 +95,7 @@ it("watch without a child no longer creates a 3s timer per job", () => {
 });
 
 it("watching an already-exited child emits on the next microtask and returns a no-op stop", async () => {
-  const { spawnJob } = await import("../../../src/vigil-todo/jobs/spawn.js");
+  const { spawnJob } = await import("../../../src/shared/bg/spawn.js");
   const d = mkdtempSync(join(tmpdir(), "vigil-mon-"));
   const r = spawnJob({ command: "true", cwd: d }, d, 1);
   if (!r.ok) throw new Error(r.error);

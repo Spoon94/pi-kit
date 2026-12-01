@@ -1,5 +1,5 @@
-import type { Job } from "../jobs/types.js";
-import type { JobStore } from "../jobs/store.js";
+import type { Job } from "../../shared/bg/types.js";
+import type { JobStore } from "../../shared/bg/store.js";
 import { sanitizeTerminalText } from "../lib/sanitize.js";
 
 export interface ArgCandidate {

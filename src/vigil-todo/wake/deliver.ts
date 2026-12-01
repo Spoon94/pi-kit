@@ -1,6 +1,6 @@
 import { selectNext } from "../board/selectors.js";
 import type { BoardCounters, BoardState, Evidence } from "../board/types.js";
-import type { JobStore } from "../jobs/store.js";
+import type { JobStore } from "../../shared/bg/store.js";
 import type { VigilConfig } from "../lib/config.js";
 import { composeWake } from "./compose.js";
 

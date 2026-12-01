@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { emptyBoard } from "../../../src/vigil-todo/board/types.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
-import { jobFactsOf } from "../../../src/vigil-todo/jobs/facts.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
+import { jobFactsOf } from "../../../src/shared/bg/facts.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 import { createBgKillTool, createBgListTool, createBgRunTool, createTodoTool, detectToolConflict, preflight, type ToolDeps } from "../../../src/vigil-todo/tool/register.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
 import type { RuleContext } from "../../../src/vigil-todo/board/invariants.js";
@@ -370,7 +370,7 @@ it("F166 bg_run advances from the same clock sample it hands to spawn", async ()
     known: true, fp: "fresh" as const, exitCode: 0, ref: "bg_fixed",
   };
   const { passingEvidence } = await import("../../../src/vigil-todo/board/evidence.js");
-  const { jobFactsOf } = await import("../../../src/vigil-todo/jobs/facts.js");
+  const { jobFactsOf } = await import("../../../src/shared/bg/facts.js");
   expect(passingEvidence({ ...task, evidence: [evidence] }, jobFactsOf(jobs))).toBeTruthy();
 });
 

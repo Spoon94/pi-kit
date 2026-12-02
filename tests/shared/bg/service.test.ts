@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createJobStore, runDir } from "../../../src/shared/bg/store.js";
 import { spawnJob } from "../../../src/shared/bg/spawn.js";
-import { clearShared, getSharedJobStore, onJobExit, sharedPending, watchOwned } from "../../../src/shared/bg/service.js";
+import { clearShared, flushShared, getSharedJobStore, onJobExit, releaseOwner, sharedPending, watchOwned } from "../../../src/shared/bg/service.js";
 import type { Job } from "../../../src/shared/bg/types.js";
 
 const dir = () => mkdtempSync(join(tmpdir(), "vigil-svc-"));
@@ -17,6 +17,11 @@ const jobOf = (id: string, owner?: Job["owner"]): Job => ({
   fpVerdict: "fresh", interferers: [], attempt: 1, evidenceApplied: true, notifyState: "pending", owner,
 });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const assertImmediateVisibility = (d: string, ids: string[]): void => {
+  const store = getSharedJobStore(d);
+  for (const id of ids) expect(store.get(id)?.status).toBe("completed");
+};
+
 const waitFor = async (pred: () => boolean, ms = 5000): Promise<void> => {
   const end = Date.now() + ms;
   while (Date.now() < end) { if (pred()) return; await sleep(10); }
@@ -212,4 +217,82 @@ it("S11 legacy jobs.json without owner fields loads, validates and survives put/
   const after = createJobStore(d);
   after.load();
   expect(after.all().map((j) => j.id).sort()).toEqual(["new-job", "old-job"]);
+});
+
+it("U1 releasing one owner does not dismantle the other owner's running job", async () => {
+  const d = dir();
+  const exits: string[] = [];
+  onJobExit(d, "vigil-todo", (j) => exits.push(j.id));
+  const r = spawnJob({ command: "sleep 0.3", cwd: d, owner: "vigil-todo" }, d, Date.now());
+  if (!r.ok) throw new Error(r.error);
+  watchOwned(d, r.job, "vigil-todo", r.child);
+  onJobExit(d, "relay-bg", () => {});
+  releaseOwner(d, "relay-bg");                          // the relay shutdown path
+  await waitFor(() => exits.length === 1, 5000);
+  expect(exits).toEqual([r.job.id]);
+  expect(getSharedJobStore(d).get(r.job.id)?.status).toBe("completed");
+});
+
+it("U2 the entry survives until the last owner releases it", () => {
+  const d = dir();
+  const before = getSharedJobStore(d);
+  onJobExit(d, "vigil-todo", () => {});
+  onJobExit(d, "relay-bg", () => {});
+  releaseOwner(d, "relay-bg");
+  expect(getSharedJobStore(d)).toBe(before);            // entry kept
+  releaseOwner(d, "vigil-todo");
+  expect(getSharedJobStore(d)).not.toBe(before);        // last owner drops it
+  expect(sharedPending(d)).toBe(0);
+});
+
+it("U4 fifty exits coalesce into at most five writes and land all records", async () => {
+  const d = dir();
+  const store = getSharedJobStore(d);
+  let writes = 0;
+  const originalSave = store.save;
+  store.save = () => { writes++; originalSave(); };
+  const done: string[] = [];
+  onJobExit(d, "relay-bg", (j) => done.push(j.id));
+  for (let i = 0; i < 50; i++) {
+    const r = spawnJob({ command: "true", cwd: d, owner: "relay-bg" }, d, Date.now());
+    if (!r.ok) throw new Error(r.error);
+    store.put(r.job);
+    watchOwned(d, r.job, "relay-bg", r.child);
+  }
+  await waitFor(() => done.length === 50, 20000);
+  flushShared(d);
+  console.log(`U4: 50 exits -> ${writes} writes`);
+  expect(writes).toBeLessThanOrEqual(5);
+  const fresh = createJobStore(d);
+  fresh.load();
+  expect(fresh.all()).toHaveLength(50);
+  assertImmediateVisibility(d, done);
+});
+
+it("U5 a flush inside the coalescing window persists the pending state", () => {
+  const d = dir();
+  const store = getSharedJobStore(d);
+  const r = spawnJob({ command: "sleep 0.5", cwd: d, owner: "relay-bg" }, d, Date.now());
+  if (!r.ok) throw new Error(r.error);
+  store.put(r.job);
+  watchOwned(d, r.job, "relay-bg", r.child);
+  flushShared(d);                                       // explicit flush before the setImmediate write
+  const fresh = createJobStore(d);
+  fresh.load();
+  expect(fresh.get(r.job.id)).toBeDefined();
+  expect(fresh.get(r.job.id)?.status).toBe("running");
+});
+
+it("U6 releasing or flushing an unknown directory is a silent no-op", () => {
+  expect(() => releaseOwner("/tmp/never-shared-dir", "relay-bg")).not.toThrow();
+  expect(() => flushShared("/tmp/never-shared-dir")).not.toThrow();
+});
+
+it("U7 a job exiting with no subscriber for its owner still lands in the store", async () => {
+  const d = dir();
+  const r = spawnJob({ command: "true", cwd: d, owner: "relay-bg" }, d, Date.now());
+  if (!r.ok) throw new Error(r.error);
+  watchOwned(d, r.job, "relay-bg", r.child);             // no onJobExit subscriber registered
+  await waitFor(() => getSharedJobStore(d).get(r.job.id)?.status === "completed", 5000);
+  expect(getSharedJobStore(d).get(r.job.id)?.status).toBe("completed");
 });

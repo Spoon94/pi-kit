@@ -5,7 +5,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { killNow, requestKill } from "../src/shared/bg/kill.js";
 import { spawnJob } from "../src/shared/bg/spawn.js";
 import { runDir, type JobStore } from "../src/shared/bg/store.js";
-import { clearShared, getSharedJobStore, onJobExit, watchOwned } from "../src/shared/bg/service.js";
+import { flushShared, getSharedJobStore, onJobExit, releaseOwner, watchOwned } from "../src/shared/bg/service.js";
 import type { Job } from "../src/shared/bg/types.js";
 import { tailLines } from "../src/vigil-todo/lib/tail.js";
 import { backgroundReason, decideBashCall, type BashInput } from "../src/relay-bg/intercept.js";
@@ -87,7 +87,8 @@ export default function relayBg(pi: ExtensionAPI): void {
     jobs.save();
     exitSub?.();
     exitSub = undefined;
-    clearShared(dirFor(cwd));
+    flushShared(dirFor(cwd));
+      releaseOwner(dirFor(cwd), "relay-bg");
     owned.clear();
   });
 

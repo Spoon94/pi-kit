@@ -21,7 +21,7 @@ import { recoverJobs, recoveredExit } from "../src/shared/bg/monitor.js";
 import { createSaveCoalescer, withCoalescedSave, type SaveCoalescer } from "../src/shared/bg/coalesce.js";
 import { spawnJob, takeChild, trackSpawned, type SpawnRequest } from "../src/shared/bg/spawn.js";
 import { runDir, type JobStore } from "../src/shared/bg/store.js";
-import { clearShared, getSharedJobStore, onJobExit, watchOwned } from "../src/shared/bg/service.js";
+import { flushShared, getSharedJobStore, onJobExit, releaseOwner, watchOwned } from "../src/shared/bg/service.js";
 import type { Job } from "../src/shared/bg/types.js";
 import { createConfigLoader } from "../src/vigil-todo/lib/config.js";
 import { quantizeNow } from "../src/vigil-todo/lib/format.js";
@@ -929,7 +929,8 @@ export default function vigilTodo(pi: ExtensionAPI): void {
       pendingKill = undefined;
       exitSub?.();
       exitSub = undefined;
-      clearShared(dirFor(cwd));
+      flushShared(dirFor(cwd));
+      releaseOwner(dirFor(cwd), "vigil-todo");
       overlay.dispose();
       if (activeCtx === ctx) activeCtx = undefined;
     });

@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -17,10 +17,11 @@ import type { BoardState } from "../src/vigil-todo/board/types.js";
 import { chainJobs, chainTerminated, terminalJob } from "../src/shared/bg/chain.js";
 import { escalate, killNow, requestKill } from "../src/shared/bg/kill.js";
 import { jobFactsOf } from "../src/shared/bg/facts.js";
-import { createMonitor, recoverJobs, recoveredExit } from "../src/shared/bg/monitor.js";
+import { recoverJobs, recoveredExit } from "../src/shared/bg/monitor.js";
 import { createSaveCoalescer, withCoalescedSave, type SaveCoalescer } from "../src/shared/bg/coalesce.js";
 import { spawnJob, takeChild, trackSpawned, type SpawnRequest } from "../src/shared/bg/spawn.js";
-import { createJobStore, runDir, type JobStore } from "../src/shared/bg/store.js";
+import { runDir, type JobStore } from "../src/shared/bg/store.js";
+import { clearShared, getSharedJobStore, onJobExit, watchOwned } from "../src/shared/bg/service.js";
 import type { Job } from "../src/shared/bg/types.js";
 import { createConfigLoader } from "../src/vigil-todo/lib/config.js";
 import { quantizeNow } from "../src/vigil-todo/lib/format.js";
@@ -53,26 +54,33 @@ function settingsSources(pi: ExtensionAPI): { settings?: unknown; legacy?: unkno
   return { settings: s.vigilTodo, legacy: s.bgRun };
 }
 
+/** Same directory string for /tmp/... and /private/tmp/... so both extensions hit one shared entry. */
+const dirFor = (cwd: string): string => {
+  try { return runDir(realpathSync(cwd)); } catch { return runDir(cwd); }
+};
+
 function settingsKey(pi: ExtensionAPI): string {
   try { return JSON.stringify(settingsSources(pi)) ?? "null"; } catch { return "unserializable"; }
 }
 
 export default function vigilTodo(pi: ExtensionAPI): void {
   const boards = createBoardStore();
-  const monitor = createMonitor();
   const ackTracker = createAckTracker();
 
   let activeCtx: ExtensionContext | undefined;
   let toolCtx: ExtensionToolContext | undefined;
   let sid = "";
   let cwd = process.cwd();
-  const initialStore = createJobStore(runDir(cwd));
+  const initialStore = getSharedJobStore(dirFor(cwd));
   let saves: SaveCoalescer = createSaveCoalescer(() => initialStore.save());
   let jobs: JobStore = withCoalescedSave(initialStore, saves);
   /** Flush the old record to disk before switching stores, then bind the new coalescer. */
+  let exitSub: (() => void) | undefined;
   const openJobs = (dir: string): void => {
     saves.flush();
-    const raw = createJobStore(dir);
+    exitSub?.();
+    const raw = getSharedJobStore(dir);
+    exitSub = onJobExit(dir, "vigil-todo", enqueueJobExit);
     const c = createSaveCoalescer(() => raw.save());
     saves = c;
     jobs = withCoalescedSave(raw, c);
@@ -200,12 +208,12 @@ export default function vigilTodo(pi: ExtensionAPI): void {
   const spawnChain = (req: SpawnRequest): { ok: boolean; error?: string; jobId?: string } => {
     // Capture the start fingerprint before spawn: the process may modify the workspace immediately
     const fpStart = collectFingerprint(req.cwd);
-    const r = spawnJob({ ...req, fpStart }, runDir(req.cwd), req.now ?? Date.now());
+    const r = spawnJob({ ...req, fpStart, owner: "vigil-todo" }, runDir(req.cwd), req.now ?? Date.now());
     if (!r.ok) return { ok: false, error: r.error };
     const tracked = trackSpawned(r.job, enqueueJobExit, {
       put: (j) => jobs.put(j),
       save: () => jobs.save(),
-      watch: (j, onExit) => monitor.watch(j, onExit, r.child),      // failure path: child spawned but registration failed ⇒ kill immediately, never leave an orphan process (B3)
+      watch: (j) => watchOwned(dirFor(req.cwd), j, "vigil-todo", r.child),   // failure path: child spawned but registration failed ⇒ kill immediately, never leave an orphan process (B3)
       abandon: (j) => { takeChild(j.id); killNow(j.pid); },
     });
     if (!tracked.ok) return { ok: false, error: tracked.error };
@@ -439,7 +447,7 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     cwd = ctx.cwd;
     statusSent = false; widgetSent = false; lastStatus = undefined; lastWidgetKey = undefined;
     uiStamp = undefined;
-    openJobs(runDir(cwd));
+    openJobs(dirFor(cwd));
     batch(() => {
       const loaded = jobs.load();
       degradedNote = loaded.note;
@@ -919,7 +927,9 @@ export default function vigilTodo(pi: ExtensionAPI): void {
       boards.evict(sid);
       recovered.clear();
       pendingKill = undefined;
-      monitor.clearAll();
+      exitSub?.();
+      exitSub = undefined;
+      clearShared(dirFor(cwd));
       overlay.dispose();
       if (activeCtx === ctx) activeCtx = undefined;
     });

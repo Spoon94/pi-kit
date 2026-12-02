@@ -9,6 +9,7 @@ export interface SpawnRequest {
   fpStart?: string;
   /** Caller-provided clock so the job start and its task's inProgressSince come from one sample. */
   now?: number;
+  owner?: Job["owner"];
 }
 
 export type SpawnResult =
@@ -73,7 +74,7 @@ export function spawnJob(req: SpawnRequest, dir: string, now: number): SpawnResu
       fpVerdict: "unknown", interferers: [],
       rootId: req.rootId ?? id, retryOf: req.retryOf, attempt: req.attempt ?? 1,
       staleReverifyOf: req.staleReverifyOf,
-      taskId: req.taskId, sessionId: req.sessionId,
+      taskId: req.taskId, sessionId: req.sessionId, owner: req.owner,
       evidenceApplied: false, notifyState: "pending",
     };
     spawned.set(id, child);

@@ -244,7 +244,7 @@ export function createBgListTool(deps: ToolDeps, guidance: ToolGuidance = DEFAUL
     async execute() {
       const jobs = deps.jobs.all();
       const text = jobs
-        .map((j) => `${j.id} [${j.status}] exit ${j.exitCode ?? "?"} ${j.label}  ${j.command}`)
+        .map((j) => `${j.id} [${j.status}] exit ${j.exitCode ?? "?"} ${j.label}  ${j.command}${j.taskId === undefined ? "  (unbound)" : ""}`)
         .join("\n") || "No background jobs";
       return { content: [{ type: "text", text: sanitizeMultiline(text) }], details: { action: "bg_list", jobs } };
     },

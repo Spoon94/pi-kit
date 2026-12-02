@@ -8,7 +8,13 @@ export function projectHash(cwd: string): string {
   for (let i = 0; i < cwd.length; i++) h = ((h << 5) - h + cwd.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
 }
-export const runDir = (cwd: string): string => join("/tmp/bg-run", projectHash(cwd));
+const canonicalCwd = (cwd: string): string => {
+  try { return realpathSync(cwd); } catch { return cwd; }
+};
+
+/** /tmp and /private/tmp (macOS) are the same workspace: canonicalize before hashing so every
+ *  caller — both extensions and the tests — lands on one shared directory. */
+export const runDir = (cwd: string): string => join("/tmp/bg-run", projectHash(canonicalCwd(cwd)));
 
 /** Hard cap on terminal records: a 7-day TTL can still accumulate tens of thousands at high
  *  throughput (see B4); reclaim oldest complete chains first. */

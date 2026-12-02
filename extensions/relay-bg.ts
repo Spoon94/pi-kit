@@ -1,17 +1,22 @@
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { createMonitor } from "../src/shared/bg/monitor.js";
 import { killNow, requestKill } from "../src/shared/bg/kill.js";
 import { spawnJob } from "../src/shared/bg/spawn.js";
-import { createJobStore, runDir, type JobStore } from "../src/shared/bg/store.js";
+import { runDir, type JobStore } from "../src/shared/bg/store.js";
+import { clearShared, getSharedJobStore, onJobExit, watchOwned } from "../src/shared/bg/service.js";
 import type { Job } from "../src/shared/bg/types.js";
 import { tailLines } from "../src/vigil-todo/lib/tail.js";
 import { backgroundReason, decideBashCall, type BashInput } from "../src/relay-bg/intercept.js";
 import { RELAY_DEFAULTS, resolveRelayConfig, type RelayConfig } from "../src/relay-bg/config.js";
 
 const WAKE_TYPE = "relay-bg-wake";
+
+/** Same directory string for /tmp/... and /private/tmp/... (pi may hand either to the tool context). */
+const dirFor = (cwd: string): string => {
+  try { return runDir(realpathSync(cwd)); } catch { return runDir(cwd); }
+};
 
 const configFile = (): string => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "pi-kit", "config.json");
 
@@ -27,9 +32,9 @@ const readFileConfig = (): unknown => {
 
 export default function relayBg(pi: ExtensionAPI): void {
   let cwd = process.cwd();
-  let jobs: JobStore = createJobStore(runDir(cwd));
-  const monitor = createMonitor();
+  let jobs: JobStore = getSharedJobStore(dirFor(cwd));
   const owned = new Set<string>();
+  let exitSub: (() => void) | undefined;
   let cfg: RelayConfig = RELAY_DEFAULTS;
 
   const reloadConfig = (): void => {
@@ -62,7 +67,9 @@ export default function relayBg(pi: ExtensionAPI): void {
 
   pi.on("session_start", (_event, ctx: ExtensionContext) => {
     cwd = ctx.cwd;
-    jobs = createJobStore(runDir(cwd));
+    jobs = getSharedJobStore(dirFor(cwd));
+    exitSub?.();
+    exitSub = onJobExit(dirFor(cwd), "relay-bg", onExit);
     reloadConfig();
   });
 
@@ -78,7 +85,9 @@ export default function relayBg(pi: ExtensionAPI): void {
       }
     }
     jobs.save();
-    monitor.clearAll();
+    exitSub?.();
+    exitSub = undefined;
+    clearShared(dirFor(cwd));
     owned.clear();
   });
 
@@ -86,8 +95,10 @@ export default function relayBg(pi: ExtensionAPI): void {
     if (event.toolName !== "bash" || event.parentToolCallId) return undefined;
     if (ctx.cwd !== cwd) {
       cwd = ctx.cwd;
-      mkdirSync(runDir(cwd), { recursive: true });
-      jobs = createJobStore(runDir(cwd));
+      mkdirSync(dirFor(cwd), { recursive: true });
+      jobs = getSharedJobStore(dirFor(cwd));
+      exitSub?.();
+      exitSub = onJobExit(dirFor(cwd), "relay-bg", onExit);
     }
     reloadConfig();
     const input = event.input as BashInput;
@@ -98,11 +109,11 @@ export default function relayBg(pi: ExtensionAPI): void {
     }
     const command = typeof input.command === "string" ? input.command : "";
     if (!command.trim()) return undefined;
-    const r = spawnJob({ command, cwd, sessionId: "relay-bg" }, runDir(cwd), Date.now());
+    const r = spawnJob({ command, cwd, sessionId: "relay-bg", owner: "relay-bg" }, dirFor(cwd), Date.now());
     if (!r.ok) return undefined;      // spawn failed: let pi run the original call instead of blocking
     jobs.put(r.job);
     jobs.save();
-    monitor.watch(r.job, onExit, r.child);
+    watchOwned(dirFor(cwd), r.job, "relay-bg", r.child);
     owned.add(r.job.id);
     return {
       block: true,

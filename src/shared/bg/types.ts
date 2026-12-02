@@ -8,6 +8,8 @@ export interface JobFacts {
   exists(jobId: string): boolean;
 }
 
+export type Owner = "vigil-todo" | "relay-bg";
+
 export type JobStatus = "running" | "completed" | "failed" | "killed";
 
 export interface Job {
@@ -19,6 +21,8 @@ export interface Job {
   interferers: string[];
   staleReverifyOf?: string;
   taskId?: number; sessionId?: string;
+  /** Which extension spawned the job; exits are dispatched only to that owner. */
+  owner?: Owner;
   rootId: string; retryOf?: string; attempt: number;
   retryAt?: number;
   finalized?: boolean;

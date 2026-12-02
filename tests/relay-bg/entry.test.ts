@@ -146,16 +146,16 @@ it("R7 relay-bg and vigil-todo coexist; the relay job is visible to vigil-todo",
   const jobId = /bg_[a-z0-9]+/.exec(r.reason)![0];
   const tools = new Map<string, any>();
   const vHandlers = new Map<string, any>();
+  const branch: any[] = [{ type: "custom", customType: "rpiv-todo-state", data: { action: "snapshot", params: {}, tasks: [], nextId: 1, counters: { turnsUsed: 0, wakeWatermark: 0, renudgeBudget: 0 } } }];
   const vApi: any = {
     on: (n: string, f: any) => { const l = vHandlers.get(n) ?? []; l.push(f); vHandlers.set(n, l); return () => {}; },
     registerTool: (d: any) => tools.set(d.name, d),
     registerCommand: () => {}, registerShortcut: () => {},
-    appendEntry: () => {},
+    appendEntry: (t: string, d: any) => branch.push({ type: "custom", customType: t, data: d }),
     getAllTools: () => [{ name: "todo", sourceInfo: { source: "pi-kit" } }],
     getSettings: () => ({}), sendMessage: () => {},
   };
   vigilTodo(vApi);
-  const branch: any[] = [{ type: "custom", customType: "rpiv-todo-state", data: { action: "snapshot", params: {}, tasks: [], nextId: 1, counters: { turnsUsed: 0, wakeWatermark: 0, renudgeBudget: 0 } } }];
   const vCtx: any = {
     cwd, hasUI: false, mode: "text", isIdle: () => true, abort: () => {},
     ui: { notify: () => {}, setWidget: () => {}, setStatus: () => {} },
@@ -294,4 +294,42 @@ it("R9c shutdown tolerates records that disappeared with a previous session", as
   const other = mkdtempSync(join(tmpdir(), "relay-other-"));
   h.handlers.get("session_start")![0]({ type: "session_start", reason: "resume" }, { cwd: other });
   expect(() => h.shutdown()).not.toThrow();
+});
+
+it("R7b vigil's bg_list shows relay jobs too (one shared state)", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  const h = harness(cwd);
+  const r = h.call(900);
+  const relayId = /bg_[a-z0-9]+/.exec(r.reason)![0];
+
+  const tools = new Map<string, any>();
+  const vh = new Map<string, any>();
+  const branch: any[] = [{ type: "custom", customType: "rpiv-todo-state", data: { action: "snapshot", params: {}, tasks: [], nextId: 1, counters: { turnsUsed: 0, wakeWatermark: 0, renudgeBudget: 0 } } }];
+  const vApi: any = {
+    on: (n: string, f: any) => { const l = vh.get(n) ?? []; l.push(f); vh.set(n, l); return () => {}; },
+    registerTool: (d: any) => tools.set(d.name, d),
+    registerCommand: () => {}, registerShortcut: () => {},
+    appendEntry: (t: string, d: any) => branch.push({ type: "custom", customType: t, data: d }),
+    getAllTools: () => [{ name: "todo", sourceInfo: { source: "pi-kit" } }],
+    getSettings: () => ({}), sendMessage: () => {},
+  };
+  vigilTodo(vApi);
+  const vCtx: any = {
+    cwd, hasUI: false, mode: "text", isIdle: () => true, abort: () => {},
+    ui: { notify: () => {}, setWidget: () => {}, setStatus: () => {} },
+    executeTool: async () => ({ isError: false, result: { content: [], details: {}, structuredContent: { exit_code: 0 } } }),
+    sessionManager: { getSessionId: () => "S", getCwd: () => cwd, getBranch: () => branch, getSessionDir: () => join(cwd, ".s") },
+  };
+  await vh.get("session_start")![0]({ type: "session_start", reason: "startup" }, vCtx);
+  // Vigil starts its own job as well, then lists: both must be visible.
+  await tools.get("todo").execute("t", { action: "create", subject: "vigil work" }, undefined, undefined, vCtx);
+  const started = await tools.get("bg_run").execute("t", { command: "true", task_id: 1 }, undefined, undefined, vCtx);
+  const vigilId = /bg_[a-z0-9]+/.exec(started.content[0].text)![0];
+  const list = await tools.get("bg_list").execute("t", {}, undefined, undefined, vCtx);
+  expect(list.content[0].text).toContain(relayId);
+  expect(list.content[0].text).toContain("(unbound)");      // relay job with taskId=None is listed, labelled
+  expect(list.content[0].text).toContain(vigilId);
+  // sharing only makes jobs visible: no vigil task was seeded for the relay job
+  const lastSnap = (branch.filter((e: any) => e.customType === "rpiv-todo-state").at(-1))?.data;
+  expect(lastSnap.tasks).toHaveLength(1);
 });

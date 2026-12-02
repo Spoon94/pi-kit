@@ -53,6 +53,12 @@ export function createMonitor() {
       stops.set(job.id, stop);
       return stop;
     },
+    forget(id: string) {
+      stops.get(id)?.();
+      stops.delete(id);
+      handlers.delete(id);
+      jobs.delete(id);
+    },
     clearAll() { for (const s of stops.values()) s(); stops.clear(); handlers.clear(); jobs.clear(); },
     pending: () => stops.size,
     __emitForTest: (id: string, code: number | null) => emit(id, code),

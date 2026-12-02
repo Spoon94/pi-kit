@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { sweepAll, type SweepDeps } from "../../../src/vigil-todo/bind/sweep.js";
 import { createBoardStore } from "../../../src/vigil-todo/board/store.js";
 import { emptyBoard } from "../../../src/vigil-todo/board/types.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
 
 /** One measured pass: 2000 roots whose task ids are all dangling, save stubbed to isolate CPU. */

@@ -34,7 +34,8 @@
   },
   "pi": {
     "extensions": [
-      "./extensions/vigil-todo.ts"
+      "./extensions/vigil-todo.ts",
+      "./extensions/relay-bg.ts"
     ]
   },
   "scripts": {

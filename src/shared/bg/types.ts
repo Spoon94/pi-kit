@@ -1,4 +1,12 @@
-import type { FpVerdict } from "../board/types.js";
+// Shared background-execution types (no board dependency).
+export type FpVerdict = "fresh" | "stale" | "unknown";
+
+export interface JobFacts {
+  hasRunning(taskId: number): boolean;
+  hasBackoff(taskId: number): boolean;
+  startedAt(ref: string): number | undefined;
+  exists(jobId: string): boolean;
+}
 
 export type JobStatus = "running" | "completed" | "failed" | "killed";
 

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { emptyBoard, type Task } from "../../../src/vigil-todo/board/types.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
 import { SPIN_FRAMES, STAR_FRAMES, anyRunning, applyFrame, createBreathingWidget, framesFor } from "../../../src/vigil-todo/ui/breathing.js";
 import { renderPanel } from "../../../src/vigil-todo/ui/panel.js";

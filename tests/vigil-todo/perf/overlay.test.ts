@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { emptyBoard, type Task } from "../../../src/vigil-todo/board/types.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
 import { panelStamp, samePanelStamp } from "../../../src/vigil-todo/ui/panel.js";
 
 it("F164 the no-change overlay gate costs well under 0.05ms (200 tasks / 10 jobs)", () => {

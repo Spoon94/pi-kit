@@ -1,5 +1,5 @@
 import type { BoardState } from "../board/types.js";
-import type { JobStore } from "../jobs/store.js";
+import type { JobStore } from "../../shared/bg/store.js";
 import type { VigilConfig } from "../lib/config.js";
 import { renderPanel } from "./panel.js";
 

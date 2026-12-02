@@ -1,5 +1,6 @@
 export type Status = "pending" | "in_progress" | "parked" | "completed" | "deleted";
-export type FpVerdict = "fresh" | "stale" | "unknown";
+import type { FpVerdict } from "../../shared/bg/types.js";
+export type { FpVerdict };
 
 export interface Evidence {
   ok: boolean;

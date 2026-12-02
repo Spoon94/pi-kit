@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { quarantine, readJsonSafe, writeJsonAtomic } from "../../../src/vigil-todo/lib/atomic.js";
+import { quarantine, readJsonSafe, writeJsonAtomic } from "../../../src/shared/bg/atomic.js";
 
 const dir = () => mkdtempSync(join(tmpdir(), "vigil-atomic-"));
 

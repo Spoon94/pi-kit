@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { FpVerdict } from "../board/types.js";
-import type { JobStore } from "../jobs/store.js";
-import type { Job } from "../jobs/types.js";
+import type { JobStore } from "../../shared/bg/store.js";
+import type { Job } from "../../shared/bg/types.js";
 
 /** HEAD + tracked workspace status hash; undefined when not git or on failure (known blind spot: ignored files not counted). */
 export function collectFingerprint(cwd: string): string | undefined {

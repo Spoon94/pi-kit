@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { expect, it } from "vitest";
-import { escalate, killNow, requestKill } from "../../../src/vigil-todo/jobs/kill.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import { escalate, killNow, requestKill } from "../../../src/shared/bg/kill.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 
 const j = (id: string, o: Partial<Job> = {}): Job => ({
   id, label: id, command: "true", logPath: `/tmp/${id}.log`, cwd: "/tmp", pid: 999_999,

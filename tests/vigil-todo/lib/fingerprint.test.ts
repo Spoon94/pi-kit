@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { classifyOverlap, collectFingerprint, fpReason, verdictAt } from "../../../src/vigil-todo/lib/fingerprint.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 
 const gitDir = () => {
   const d = mkdtempSync(join(tmpdir(), "{{SECRET_4m3nbyzh}}"));

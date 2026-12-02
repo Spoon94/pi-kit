@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { emptyBoard, type Task } from "../../../src/vigil-todo/board/types.js";
-import { createJobStore, runDir } from "../../../src/vigil-todo/jobs/store.js";
-import { createMonitor } from "../../../src/vigil-todo/jobs/monitor.js";
-import { spawnJob } from "../../../src/vigil-todo/jobs/spawn.js";
+import { createJobStore, runDir } from "../../../src/shared/bg/store.js";
+import { createMonitor } from "../../../src/shared/bg/monitor.js";
+import { spawnJob } from "../../../src/shared/bg/spawn.js";
 import { undeliveredRoots } from "../../../src/vigil-todo/wake/deliver.js";
 
 const gc = (globalThis as { gc?: () => void }).gc;

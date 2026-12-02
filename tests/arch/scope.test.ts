@@ -36,7 +36,7 @@ it("retired mechanisms cannot return: src/ and extensions/ contain no defer/adop
 });
 
 it("permanent negative: a retired-mechanism probe is detected", () => {
-  const probe = join(ROOT, "src/vigil-todo/jobs/__probe_scope.ts");
+  const probe = join(ROOT, "src/shared/bg/__probe_scope.ts");
   probes.push(probe);
   try {
     writeFileSync(probe, 'export const marker = "defer";\n');

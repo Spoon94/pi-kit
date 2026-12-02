@@ -6,9 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import vigilTodo from "../../../extensions/vigil-todo.js";
 import { replayBranch } from "../../../src/vigil-todo/board/replay.js";
 import { emptyBoard, type BoardState } from "../../../src/vigil-todo/board/types.js";
-import { createJobStore, runDir } from "../../../src/vigil-todo/jobs/store.js";
-import { readStartStamp } from "../../../src/vigil-todo/jobs/spawn.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import { createJobStore, runDir } from "../../../src/shared/bg/store.js";
+import { readStartStamp } from "../../../src/shared/bg/spawn.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
 import { WAKE_CUSTOM_TYPE } from "../../../src/vigil-todo/wake/compose.js";
 

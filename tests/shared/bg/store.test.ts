@@ -2,8 +2,8 @@ import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, existsSync, readdir
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { createJobStore, projectHash, runDir } from "../../../src/vigil-todo/jobs/store.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import { createJobStore, projectHash, runDir } from "../../../src/shared/bg/store.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 
 const dir = () => mkdtempSync(join(tmpdir(), "vigil-jobs-"));
 const job = (id: string, o: Partial<Job> = {}): Job => ({

@@ -5,8 +5,8 @@ import { beforeEach, expect, it } from "vitest";
 import { finalizeAndProject, finalizeChain, projectFinal } from "../../../src/vigil-todo/bind/finalize.js";
 import { createBoardStore } from "../../../src/vigil-todo/board/store.js";
 import { EVIDENCE_RING, emptyBoard } from "../../../src/vigil-todo/board/types.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
-import type { Job } from "../../../src/vigil-todo/jobs/types.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
+import type { Job } from "../../../src/shared/bg/types.js";
 
 let jobs: ReturnType<typeof createJobStore>;
 let boards: ReturnType<typeof createBoardStore>;

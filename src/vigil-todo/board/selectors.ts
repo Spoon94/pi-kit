@@ -1,6 +1,6 @@
 import type { BoardState, Task } from "./types.js";
-import type { Job } from "../jobs/types.js";
-import type { JobStore } from "../jobs/store.js";
+import type { Job } from "../../shared/bg/types.js";
+import type { JobStore } from "../../shared/bg/store.js";
 
 const settled = (s: Task["status"]) => s === "completed" || s === "deleted";
 

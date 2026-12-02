@@ -1,5 +1,5 @@
 import type { BoardCounters } from "../board/types.js";
-import type { JobStore } from "../jobs/store.js";
+import type { JobStore } from "../../shared/bg/store.js";
 import { WAKE_CUSTOM_TYPE } from "./compose.js";
 
 /** Write root records only (spec §5.3 type constraint). */

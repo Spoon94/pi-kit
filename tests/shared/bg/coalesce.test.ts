@@ -2,8 +2,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { createSaveCoalescer, withCoalescedSave } from "../../../src/vigil-todo/jobs/coalesce.js";
-import { createJobStore } from "../../../src/vigil-todo/jobs/store.js";
+import { createSaveCoalescer, withCoalescedSave } from "../../../src/shared/bg/coalesce.js";
+import { createJobStore } from "../../../src/shared/bg/store.js";
 
 it("multiple saves within a batch coalesce into one synchronous write", () => {
   let writes = 0;

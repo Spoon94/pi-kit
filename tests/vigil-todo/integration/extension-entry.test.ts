@@ -639,7 +639,7 @@ it("A5b before_agent_start clears expired terminal tasks in a long-idle session"
     expect(afterStart.tasks.map((t: any) => t.id)).toEqual([1, 2]);   // nothing expired yet
     const before = snaps();
 
-    vi.advanceTimersByTime(8 * 24 * 3600_000);                       // both are now older than 7 days
+    vi.advanceTimersByTime(8 * 24 * 3600_000);                       // task #1 is now 8 days old (past 7d); #2's statusSince is in the future, so it stays
     await h.emit("before_agent_start", {
       type: "before_agent_start", messageType: "user", prompt: "hi", systemPrompt: "", systemPromptOptions: { appendSystemPrompt: "" },
     });

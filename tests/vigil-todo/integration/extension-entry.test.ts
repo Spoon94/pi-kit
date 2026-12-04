@@ -625,19 +625,27 @@ it("A5b before_agent_start clears expired terminal tasks in a long-idle session"
   try {
     const b = emptyBoard();
     b.tasks = [
-      { id: 1, subject: "stale done", status: "completed", statusSince: 1 },
-      { id: 2, subject: "fresh done", status: "completed", statusSince: Date.now() },
+      { id: 1, subject: "stale done", status: "completed", statusSince: Date.now() },
+      // Clock-skew guard: a statusSince in the future is never "older than" the TTL.
+      { id: 2, subject: "future done", status: "completed", statusSince: Date.now() + 8 * 24 * 3600_000 },
     ];
     b.nextId = 3;
     const branch: unknown[] = [snapshot(b)];
     const h = makeHarness(cwd, branch, true);
     vigilTodo(h.api);
     await h.emit("session_start", { type: "session_start", reason: "startup" });
+    const snaps = (): number => branch.filter((e: any) => e?.customType === "rpiv-todo-state").length;
+    const afterStart = (branch.filter((e: any) => e?.customType === "rpiv-todo-state") as any[]).at(-1)?.data;
+    expect(afterStart.tasks.map((t: any) => t.id)).toEqual([1, 2]);   // nothing expired yet
+    const before = snaps();
+
+    vi.advanceTimersByTime(8 * 24 * 3600_000);                       // both are now older than 7 days
     await h.emit("before_agent_start", {
       type: "before_agent_start", messageType: "user", prompt: "hi", systemPrompt: "", systemPromptOptions: { appendSystemPrompt: "" },
     });
     const last = (branch.filter((e: any) => e?.customType === "rpiv-todo-state") as any[]).at(-1)?.data;
-    expect(last.tasks.map((t: any) => t.id)).toEqual([2]);
+    expect(last.tasks.map((t: any) => t.id)).toEqual([2]);            // only the expired task went away
+    expect(snaps()).toBe(before + 1);                                // exactly one extra snapshot
   } finally {
     if (old === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = old;
   }

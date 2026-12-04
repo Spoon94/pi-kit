@@ -1,3 +1,4 @@
+// A10: docs/vigil-todo/configuration.md must match CONFIG_KEYS; the full gate is `npm run verify`.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CONFIG_KEYS, DEFAULTS, createConfigLoader, resolveConfig } from "../../../src/vigil-todo/lib/config.js";

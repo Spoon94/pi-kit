@@ -64,9 +64,10 @@ it("only collapseKey / haltKey require reload", () => {
   expect(needReload).toEqual(["collapseKey", "haltKey"]);
 });
 
-it("taskRetentionMs defaults to 0 (automatic task retention deletion off by default)", () => {
-  expect(DEFAULTS.taskRetentionMs).toBe(0);
-  expect(resolveConfig({}).taskRetentionMs).toBe(0);
+it("taskRetentionMs defaults to 7 days and can still be disabled explicitly", () => {
+  expect(DEFAULTS.taskRetentionMs).toBe(7 * 24 * 3600_000);
+  expect(resolveConfig({}).taskRetentionMs).toBe(7 * 24 * 3600_000);
+  expect(resolveConfig({ file: { taskRetentionMs: 0 } }).taskRetentionMs).toBe(0);
 });
 
 it("valid int[] overrides take effect (not silently ignored)", () => {

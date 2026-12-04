@@ -32,7 +32,7 @@ export function planCleanup(state: BoardState, scope: ClearScope | undefined, fo
   const remove: number[] = []; const skipped: number[] = [];
   for (const t of state.tasks) {
     if (!inScope(t, s)) continue;
-    if (facts.hasRunning(t.id)) { skipped.push(t.id); continue; }   // partial success beats orphans
+    if (facts.hasRunning(t.id) || facts.hasBackoff(t.id)) { skipped.push(t.id); continue; }   // partial success beats orphans
     remove.push(t.id);
   }
   return { remove, skipped };
@@ -64,15 +64,14 @@ export function markPurged(jobs: JobStore, taskIds: number[], tasks: Task[]): st
     }
   }
   let dirty = false;
-  for (const id of roots) {
-    for (const j of jobs.all().filter((x) => x.rootId === id)) {
-      if (j.purged && j.retryAt == null && j.pendingReverify == null) continue;   // idempotent: no change, no save
-      const next = { ...j, purged: true };
-      delete next.retryAt;
-      delete next.pendingReverify;
-      jobs.put(next);
-      dirty = true;
-    }
+  for (const j of jobs.all()) {                       // single pass O(J)
+    if (!roots.has(j.rootId)) continue;
+    if (j.purged && j.retryAt == null && j.pendingReverify == null) continue;   // idempotent: no change, no save
+    const next = { ...j, purged: true };
+    delete next.retryAt;
+    delete next.pendingReverify;
+    jobs.put(next);
+    dirty = true;
   }
   if (dirty) jobs.save();
   return [...roots];

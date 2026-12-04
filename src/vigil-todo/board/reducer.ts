@@ -1,4 +1,4 @@
-import { READONLY_FIELDS, checkStructure, type MutationParams, type RuleContext } from "./invariants.js";
+import { READONLY_FIELDS, checkDeletable, checkStructure, type MutationParams, type RuleContext } from "./invariants.js";
 import { appendEvidence, completionGate } from "./evidence.js";
 import { applyCleanup, planCleanup } from "./cleanup.js";
 import { detectCycle, formatCycle } from "./graph.js";
@@ -96,9 +96,8 @@ export function applyMutation(state: BoardState, p: MutationParams, ctx: RuleCon
 
   if (p.action === "delete") {
     if (cur.status === "deleted") return err(state, `#${cur.id} is already deleted`);
-    if (cur.status !== "completed" && ((cur.jobs?.length ?? 0) > 0 || (cur.evidence?.length ?? 0) > 0)) {
-      return err(state, `#${cur.id} has jobs/evidence; use status:"parked" instead of deleting`);
-    }
+    const blocked = checkDeletable(cur, ctx.facts);
+    if (blocked) return err(state, blocked);
     const tasks = [...state.tasks];
     tasks[idx] = { ...cur, status: "deleted", statusSince: ctx.now };
     return { state: { ...state, tasks }, op: { kind: "delete", id: cur.id, subject: cur.subject } };

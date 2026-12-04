@@ -68,12 +68,27 @@ describe("update and inProgressSince", () => {
 });
 
 describe("delete exit", () => {
-  it("pending with no output can be deleted; jobs or evidence make it undeletable", () => {
+  it("A1/A2: a terminated job no longer blocks delete; an active job still does (with next steps)", () => {
     let s = applyMutation(emptyBoard(), { action: "create", subject: "a" }, ctx()).state;
     expect(applyMutation(s, { action: "delete", id: 1 }, ctx()).op.kind).toBe("delete");
+
     s = applyMutation(emptyBoard(), { action: "create", subject: "a" }, ctx()).state;
     s.tasks[0].jobs = ["bg_a"];
-    expect(applyMutation(s, { action: "delete", id: 1 }, ctx()).op.kind).toBe("error");
+    s.tasks[0].evidence = [{ ok: false, kind: "job", origin: "async", chainFinal: true, at: 1, known: true, fp: "fresh", ref: "bg_a" }];
+    expect(applyMutation(s, { action: "delete", id: 1 }, ctx()).op.kind).toBe("delete");   // job is terminated
+
+    const running = applyMutation(emptyBoard(), { action: "create", subject: "a" }, ctx()).state;
+    running.tasks[0].jobs = ["bg_a"];
+    const activeCtx: RuleContext = { ...ctx(), facts: { hasRunning: () => true, hasBackoff: () => false, startedAt: () => undefined, exists: () => true } as JobFacts };
+    const blocked = applyMutation(running, { action: "delete", id: 1 }, activeCtx);
+    expect(blocked.op.kind).toBe("error");
+    if (blocked.op.kind === "error") {
+      expect(blocked.op.message).toContain("bg_kill");
+      expect(blocked.op.message).toContain("parked");
+      expect(blocked.op.message).toContain("/vt clear settled");
+    }
+    // the update(status:"deleted") side door is closed too
+    expect(applyMutation(running, { action: "update", id: 1, status: "deleted" }, activeCtx).op.kind).toBe("error");
   });
 });
 

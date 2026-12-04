@@ -1,6 +1,6 @@
 import type { BoardStore } from "../board/store.js";
 import { applyCleanup, markPurged, planCleanup, retentionCandidates } from "../board/cleanup.js";
-import { jobFactsOf } from "../../shared/bg/facts.js";
+import { snapshotJobFacts } from "../../shared/bg/facts.js";
 import type { Job } from "../../shared/bg/types.js";
 import type { SpawnRequest } from "../../shared/bg/spawn.js";
 import type { JobStore } from "../../shared/bg/store.js";
@@ -181,13 +181,15 @@ function parkTask(d: SweepDeps, taskId: number | undefined, reason: string): voi
 }
 
 /** When taskRetentionMs > 0, clear completed/deleted via the same path as manual settled (§16.7.5). */
-function applyRetention(d: SweepDeps): number {
+export function applyRetention(d: SweepDeps): number {
   if (!d.cfg.taskRetentionMs || d.cfg.taskRetentionMs <= 0) return 0;
   const board = d.boards.get(d.sessionId);
+  if (board.counters.halted) return 0;
   const candidates = retentionCandidates(board, d.cfg.taskRetentionMs, d.now);
   if (!candidates.length) return 0;
-  const facts = jobFactsOf(d.jobs);
-  const subset = { ...board, tasks: board.tasks.filter((t) => candidates.includes(t.id)) };
+  const candSet = new Set(candidates);
+  const facts = snapshotJobFacts(d.jobs);
+  const subset = { ...board, tasks: board.tasks.filter((t) => candSet.has(t.id)) };
   const plan = planCleanup(subset, "settled", undefined, facts);
   if (!plan.remove.length) return 0;
   markPurged(d.jobs, plan.remove, board.tasks);

@@ -141,7 +141,7 @@ const setupJobs = (cwd: string, jobs: Job[]) => {
 const writeConfig = (wakeMergeMs = 0) => {
   const home = mkdtempSync(join(tmpdir(), "vigil-ext-cfg-"));
   mkdirSync(join(home, "pi-kit"), { recursive: true });
-  writeFileSync(join(home, "pi-kit", "config.json"), JSON.stringify({ wakeMergeMs }));
+  writeFileSync(join(home, "pi-kit", "config.json"), JSON.stringify({ wakeMergeMs, taskRetentionMs: 0 }));
   return home;
 };
 
@@ -613,6 +613,34 @@ it("F194b when the last running job ends the spinner interval is cleared", async
   await h.emit("session_shutdown", { type: "session_shutdown" });
   expect(vi.getTimerCount()).toBeLessThanOrEqual(spinnerTimers);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("A5b before_agent_start clears expired terminal tasks in a long-idle session", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-ext-"));
+  const home = mkdtempSync(join(tmpdir(), "vigil-ext-cfg-"));
+  mkdirSync(join(home, "pi-kit"), { recursive: true });
+  writeFileSync(join(home, "pi-kit", "config.json"), JSON.stringify({ wakeMergeMs: 0, taskRetentionMs: 7 * 24 * 3600_000 }));
+  const old = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = home;
+  try {
+    const b = emptyBoard();
+    b.tasks = [
+      { id: 1, subject: "stale done", status: "completed", statusSince: 1 },
+      { id: 2, subject: "fresh done", status: "completed", statusSince: Date.now() },
+    ];
+    b.nextId = 3;
+    const branch: unknown[] = [snapshot(b)];
+    const h = makeHarness(cwd, branch, true);
+    vigilTodo(h.api);
+    await h.emit("session_start", { type: "session_start", reason: "startup" });
+    await h.emit("before_agent_start", {
+      type: "before_agent_start", messageType: "user", prompt: "hi", systemPrompt: "", systemPromptOptions: { appendSystemPrompt: "" },
+    });
+    const last = (branch.filter((e: any) => e?.customType === "rpiv-todo-state") as any[]).at(-1)?.data;
+    expect(last.tasks.map((t: any) => t.id)).toEqual([2]);
+  } finally {
+    if (old === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = old;
+  }
 });
 
 it("F10: notifications for two sessions in the same cwd go to the right session each (MINOR #8)", async () => {

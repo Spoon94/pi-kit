@@ -138,6 +138,10 @@ export function createTodoTool(deps: ToolDeps, guidance: ToolGuidance = DEFAULT_
       const mutated = r.op.kind === "create" || r.op.kind === "delete" || r.op.kind === "clear"
         || (r.op.kind === "update" && r.op.changed);
       if (mutated) {
+        if (r.op.kind === "delete" || (r.op.kind === "update" && p.status === "deleted")) {
+          // A deleted task's finished chains must not wake anyone later (idempotent; no jobs ⇒ no write).
+          markPurged(deps.jobs, [r.op.kind === "delete" ? r.op.id : p.id!], [state.tasks.find((t) => t.id === (r.op.kind === "delete" ? r.op.id : p.id!))!].filter(Boolean));
+        }
         deps.commit(r.state);
         deps.appendEntry("rpiv-todo-state", result.details);
         if (r.op.kind === "update" && p.status === "parked") {

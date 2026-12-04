@@ -1858,3 +1858,39 @@ suffix whole. When the row is too narrow even for `icon + #id + suffix`, the suf
 the row may overflow the width rather than dropping the task marker (§27.5). Pending/parked rows keep
 whole-row truncation. The same rule protects the merged
 `（/todos）` tail (§26).
+
+---
+
+## 28. Stale-task cleanup and terminal task deletion
+
+### 28.1 Problems
+
+1. `delete` refused any task that still had `jobs`/`evidence`, even when every bound job was already
+   terminal (failed/killed/completed) — cancelled work could never be removed, and the message told
+   the model to park it instead, creating a loop. `update({status:"deleted"})` bypassed the check.
+2. `taskRetentionMs` defaulted to `0`, so stale `completed`/`deleted` tasks accumulated forever with
+   no automatic path out.
+
+### 28.2 Rules
+
+| # | Requirement |
+|---|---|
+| 1 | Deletability comes from the sidecar only (`shared/bg` facts): a task is deletable when it has no `running` job, no `retryAt`, and no undecided `pendingReverify`; otherwise `delete` and `update({status:"deleted"})` both refuse with `bg_kill` / park / `/vt clear settled` next steps. |
+| 2 | Deletion is a tombstone (`status:"deleted"`, `statusSince` updated): hidden from panel/`/todos`/default list, `settled` for `blockedBy`, evidence kept for `get` / `list(includeDeleted:true)`; the chain is `purged` in the sidecar so catch-up never wakes for it. |
+| 3 | `taskRetentionMs` defaults to 7 days (0 still disables). Only `completed`/`deleted` tasks expire; `parked` / `pending` / `in_progress` are never auto-cleared. Tasks with running, backoff or pending-reverify jobs are skipped by both automatic retention and manual `clear`. |
+| 4 | Expiry runs in `sweepAll` (halted sessions skip it) and once per new turn in `before_agent_start` when the session is not halted — long-idle sessions have no tick timer. Cleanup is O(T) when nothing expired (no sidecar write, no snapshot, no repaint) and O(T+J) when it clears: one sidecar write and at most one snapshot. |
+
+### 28.3 Acceptance cases
+
+| # | Case | Expectation |
+|---|---|---|
+| A1 | Terminal job (failed/killed/completed) on any task status | `delete` succeeds, status becomes `deleted` with a fresh `statusSince` |
+| A2 | Running/backoff/pending-reverify job | `delete` and `update({status:"deleted"})` both refuse with `bg_kill`, park, `/vt clear settled` |
+| A3 | Delete side effects | Chain purged, hidden from default views, `settled` for dependencies, evidence retained for audit |
+| A4 | Default retention | 7 days by default; explicit 0 disables |
+| A5 | Expired terminal tasks | Cleared on sweep and on `before_agent_start`, chains purged, one sidecar write |
+| A6 | Parked/pending/in_progress | Never auto-cleared regardless of age |
+| A7 | Running/backoff protection | Expired tasks keep their jobs untouched (skipped), for auto and manual clear |
+| A8 | Safe semantics | Halted sessions skip cleanup; WIP semantics unchanged |
+| A9 | Performance | Nothing expired ⇒ 0 sidecar writes, 0 snapshots; one batch ⇒ 1 sidecar write |
+| A10 | Docs + suite | `configuration.md` matches `CONFIG_KEYS`; `npm run verify` green |

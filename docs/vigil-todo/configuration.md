@@ -28,7 +28,7 @@ Each key is resolved independently: if the key appears at the highest layer with
 | `maxTurns` | int | 1 | 10000 | 50 | Immediate (first-line gate in `tryDeliver`) |
 | `maxConcurrentJobs` | int | 1 | 200 | 10 | Immediate (next spawn admission) |
 | `completedTtlMs` | int | 1 | 31536000000 (365 days) | 604800000 (7 days) | Immediate (next GC) |
-| `taskRetentionMs` | int | 0 | 31536000000 (365 days) | **0 (off)** | Immediate (next sweep) |
+| `taskRetentionMs` | int | 0 | 31536000000 (365 days) | **604800000 (7 days)** | Immediate (next sweep / next turn) |
 | `tailLines` | int | 1 | 500 | 20 | Immediate (next tail read) |
 | `maxTailBytes` | int | 1 | 1048576 (1MB) | 8192 | Immediate (next tail read) |
 | `maxWidgetLines` | int | 3 | 200 | 9 | Immediate (next render; >9 is truncated by pi's 10-line widget cap) |
@@ -72,9 +72,17 @@ The configuration layers (file / `settings.vigilTodo` / `settings.bgRun`) may co
 
 `snippets.<tool>` overrides per tool (the four should differ; the Available tools section shows one line per tool); `promptSnippet` is kept for backward compatibility and acts as the fallback for tools without a per-tool override. The priority chain is the same as the main configuration (file > settings.vigilTodo > legacy.bgRun > defaults), with per-key fallback for both global and per-tool values. `promptGuidelines` is shared (pi's buildRules deduplicates, so it does not grow 4×). Tools are registered or re-registered with the effective values at `session_start`: a guidance change takes effect on the **next session_start (or `/reload`)**; no pi restart is needed. The default guidance covers bg_run-vs-bash choice, WIP=1, park reason, evidence-based completion, clear scope, and acting immediately after a wake.
 
-## Why `taskRetentionMs` defaults to 0
+## Why `taskRetentionMs` defaults to 7 days
 
-Automatically deleting tasks is **irreversible data loss**. It is off by default and enabled only when a person explicitly sets a positive integer; sweep clears `completed` / `deleted` tasks whose `statusSince` is older than `now - taskRetentionMs`, using the same path as manual `clear` (including the sidecar `purged` marker).
+Automatically deleting tasks is **irreversible data loss**, so the scope is deliberately narrow: only
+`completed` and `deleted` tasks whose `statusSince` is older than `now - taskRetentionMs` are cleared,
+using the same path as manual `clear` (including the sidecar `purged` marker). `parked` is a human
+decision hand-off and is **never** auto-cleared; `pending` / `in_progress` are never touched either.
+Tasks whose jobs are still running, in backoff, or awaiting a reverify are skipped even if expired.
+
+Set `taskRetentionMs: 0` to disable automatic cleanup entirely. Expiry is checked on every tick, at
+`session_start`, and once per new turn (`before_agent_start`), so a long-idle session without
+background jobs still clears stale terminal tasks.
 
 **`parked` is never auto-cleared**: parked tasks are decisions waiting for a person; deleting them would throw away the north star's handoff object.
 

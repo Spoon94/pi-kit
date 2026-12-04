@@ -473,7 +473,8 @@ it("A3 deleting through the tool purges the task's finished chain", async () => 
 
   // the update(status:"deleted") side door purges as well
   const jobs2 = createJobStore(mkdtempSync(join(tmpdir(), "vigil-reg-")));
-  jobs2.put({ ...(jobs.get("bg_fin") as never), purged: false } as never);
+  const fin = jobs.get("bg_fin") as unknown as Record<string, unknown>;
+  jobs2.put({ ...fin, purged: false } as never);
   const b2 = emptyBoard();
   b2.tasks = [{ id: 1, subject: "done", status: "completed", jobs: ["bg_fin"] }];
   b2.nextId = 2;

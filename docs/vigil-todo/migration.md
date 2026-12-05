@@ -63,4 +63,5 @@ If you must roll back: export task text via `/todos`, back up `~/.pi/agent/sessi
 
 - Keep using the same session (resume): task snapshots and the sidecar are both present; model and panel resume directly.
 - Jobs that finished while pi was down: after resume, two-step finalize guarantees each chain terminates exactly once, and `notifyState` catch-up delivers exactly once.
+- **Auto-cleanup and migrated tasks**: with the default `taskRetentionMs` (7 days), migrated `completed`/`deleted` tasks that carry no `statusSince` are treated as oldest and are cleared on the first `session_start` after the migration. `pending`/`in_progress`/`parked` are never auto-cleared, and the branch history in the session JSONL is not erased. To keep those old completed tasks, set `taskRetentionMs: 0` before the first launch and run `/vt clear` when you are ready.
 - Running jobs left over from last night at resume time: if pid + startStamp still match, monitoring continues; vanished ones are marked `exitCodeKnown:false` and parked — exit codes are never fabricated.

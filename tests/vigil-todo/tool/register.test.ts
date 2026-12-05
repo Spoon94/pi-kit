@@ -482,3 +482,34 @@ it("A3 deleting through the tool purges the task's finished chain", async () => 
   expect(r2.isError).toBeFalsy();
   expect(jobs2.get("bg_fin")?.purged).toBe(true);
 });
+
+it("S4 a task with several jobs stays undeletable while any chain is active; delete purges all its chains only", async () => {
+  const jobs = createJobStore(mkdtempSync(join(tmpdir(), "vigil-reg-")));
+  const base = {
+    label: "l", command: "true", logPath: "/tmp/x", cwd: "/tmp", pid: 1, exitCodeKnown: true,
+    fpVerdict: "fresh", interferers: [], attempt: 1, sessionId: "S", evidenceApplied: true,
+    finalized: true, notifyState: "acked",
+  };
+  jobs.put({ ...base, id: "bg_fail", rootId: "bg_fail", status: "failed", exitCode: 1, startedAt: 1, endedAt: 2, taskId: 1 } as never);
+  jobs.put({ ...base, id: "bg_run", rootId: "bg_run", status: "running", exitCode: null, exitCodeKnown: false, startedAt: 1, endedAt: null, taskId: 1 } as never);
+  jobs.put({ ...base, id: "bg_other", rootId: "bg_other", status: "completed", exitCode: 0, startedAt: 1, endedAt: 2, taskId: 2 } as never);
+
+  const b = emptyBoard();
+  b.tasks = [
+    { id: 1, subject: "two jobs", status: "in_progress", jobs: ["bg_fail", "bg_run"] },
+    { id: 2, subject: "other", status: "completed", jobs: ["bg_other"] },
+  ];
+  b.nextId = 3;
+  const deps = toolDeps(b, { jobs, ruleCtx: () => ({ wipLimit: 1, now: 1, facts: jobFactsOf(jobs) }) });
+  const blocked = await createTodoTool(deps).execute({ action: "delete", id: 1 });
+  expect(blocked.isError).toBe(true);
+  expect(blocked.content[0].text).toContain("bg_kill");
+  expect(jobs.get("bg_fail")?.purged).toBeUndefined();           // nothing purged on refusal
+
+  jobs.put({ ...jobs.get("bg_run")!, status: "completed", exitCode: 0, exitCodeKnown: true, endedAt: 3 });
+  const ok = await createTodoTool(deps).execute({ action: "delete", id: 1 });
+  expect(ok.isError).toBeFalsy();
+  expect(jobs.get("bg_fail")?.purged).toBe(true);
+  expect(jobs.get("bg_run")?.purged).toBe(true);
+  expect(jobs.get("bg_other")?.purged).toBeUndefined();          // another task's chain untouched
+});

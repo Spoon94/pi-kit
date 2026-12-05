@@ -119,3 +119,47 @@ it("A9b snapshot facts expose startedAt/exists without scanning per task", () =>
   expect(facts.exists("nope")).toBe(false);
   expect(facts.hasRunning(1)).toBe(false);
 });
+
+it("S4 relay jobs (taskId-less) cost zero scans when nothing expires and two scans when tasks expire", () => {
+  const DAY = 24 * 3600_000;
+  const build = () => {
+    const store = createJobStore(`/tmp/vigil-relay-${Math.random().toString(36).slice(2)}`);
+    for (let i = 0; i < 500; i++) {
+      store.put(job(`relay_${i}`, { taskId: undefined, status: "running", endedAt: null, exitCode: null, exitCodeKnown: false, owner: "relay-bg" }));
+    }
+    const tasks: Task[] = [];
+    for (let i = 1; i <= 100; i++) {
+      tasks.push({ id: i, subject: `t${i}`, status: i <= 50 ? "completed" : "pending", statusSince: i <= 50 ? 0 : DAY * 7 });
+    }
+    let scans = 0;
+    const original = store.all;
+    store.all = () => { scans++; return original(); };
+    return { store, tasks, scans: () => scans };
+  };
+  const boards = createBoardStore();
+  const commit = (tasks: Task[]) => {
+    const b = emptyBoard();
+    b.tasks = tasks;
+    b.nextId = 1000;
+    boards.commit("S", b);
+  };
+
+  // Nothing expired: retention returns before touching jobs at all.
+  const fresh = build();
+  commit(fresh.tasks.map((t) => ({ ...t, status: "pending" as const, statusSince: DAY * 7 })));
+  const none = applyRetention({ boards, jobs: fresh.store, cfg: DEFAULTS, now: DAY * 7 + 1, sessionId: "S", boardChanged: () => {} } as never);
+  expect(none).toBe(0);
+  expect(fresh.scans()).toBe(0);
+
+  // Fifty expired terminal tasks: snapshot facts + markPurged = exactly two passes over jobs.
+  const expired = build();
+  commit(expired.tasks);
+  const retained = applyRetention({ boards, jobs: expired.store, cfg: DEFAULTS, now: DAY * 8, sessionId: "S", boardChanged: () => {} } as never);
+  expect(retained).toBe(50);
+  expect(expired.scans()).toBe(2);
+  for (let i = 0; i < 500; i++) {
+    const j = expired.store.get(`relay_${i}`)!;
+    expect(j.status).toBe("running");
+    expect(j.purged).toBeUndefined();                       // unrelated relay jobs are never touched
+  }
+});

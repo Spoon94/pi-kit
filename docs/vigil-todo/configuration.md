@@ -84,7 +84,6 @@ Set `taskRetentionMs: 0` to disable automatic cleanup entirely. Expiry is checke
 `session_start`, and once per new turn (`before_agent_start`), so a long-idle session without
 background jobs still clears stale terminal tasks.
 
-**`parked` is never auto-cleared**: parked tasks are decisions waiting for a person; deleting them would throw away the north star's handoff object.
 
 ## Example
 

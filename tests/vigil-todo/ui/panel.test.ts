@@ -728,3 +728,26 @@ it("F215 an empty running subject leaves no stray space in either truncation bra
     expect(row).toContain("↻ retry 2/6");
   }
 });
+
+it("S4 a deleted task disappears from the panel and /todos, even at a tiny budget", async () => {
+  const { applyMutation } = await import("../../../src/vigil-todo/board/reducer.js");
+  const facts = { hasRunning: () => false, hasBackoff: () => false, startedAt: () => undefined, exists: () => true };
+  const done1 = { id: 1, subject: "finished one", status: "completed" as const, jobs: ["bg_1"] };
+  const run2 = { id: 2, subject: "still running", status: "in_progress" as const, inProgressSince: 0 } as Task;
+  const back3 = { id: 3, subject: "queued", status: "pending" as const } as Task;
+  const b = { ...emptyBoard(), tasks: [done1, run2, back3], nextId: 4 } as never;
+  const r = applyMutation(b, { action: "delete", id: 1 }, { wipLimit: 1, now: 10, facts });
+  expect(r.op.kind).toBe("delete");
+  const board = r.state;
+
+  const panel = renderPanel(board, jobs(), DEFAULTS, 100, 0).join("\n");
+  const todos = renderTodos(board, jobs());
+  expect(panel).not.toContain("#1");
+  expect(todos).not.toContain("#1");
+  expect(panel).toContain("#2");
+  expect(todos).toContain("#2");
+
+  const tiny = renderPanel(board, jobs(), { ...DEFAULTS, maxWidgetLines: 3 }, 100, 0);
+  expect(tiny.length).toBeLessThanOrEqual(10);
+  expect(tiny.join("\n")).toContain("#2");
+});

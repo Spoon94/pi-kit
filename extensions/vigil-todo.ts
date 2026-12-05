@@ -838,7 +838,7 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     // pi 1.5.2 exposes systemPromptOptions only here, so the base sentence also covers the first run.
     pi.on("before_agent_start", (event, ctx) => {
       initSession(ctx);
-      // Long-idle sessions have no tick timer: clear expired terminal tasks once per new turn (§29).
+      // Long-idle sessions have no tick timer: clear expired terminal tasks once per new turn (§28).
       if (!isHalted(boards.get(sid))) {
         batch(() => {
           const retained = applyRetention({

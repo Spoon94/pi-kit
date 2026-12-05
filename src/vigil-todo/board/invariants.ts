@@ -81,7 +81,7 @@ export interface MutationParams {
   blockedBy?: number[]; addBlockedBy?: number[]; removeBlockedBy?: number[];
   metadata?: Record<string, unknown>; tasks?: CreateItem[]; includeDeleted?: boolean;
   verify?: { kind: "command"; command: string };
-  scope?: "completed" | "deleted" | "settled" | "all"; force?: boolean;
+  scope?: "completed" | "deleted" | "settled" | "all"; force?: boolean; ids?: number[];
   [k: string]: unknown;
 }
 export const READONLY_FIELDS = [

@@ -24,7 +24,7 @@ export const DEFAULT_GUIDANCE: ToolGuidance = {
     "Keep exactly one todo in_progress (WIP=1). Finish it or park it before starting another.",
     "park requires a non-empty reason. Parked tasks do not occupy WIP; continue tasks that do not depend on them.",
     "Only mark completed with real evidence. Failures cannot be completed. accept:\"stale\" is an explicit, logged waiver.",
-    "clear defaults to completed/deleted only. scope:\"all\" requires force:true and no running or backoff jobs.",
+    "clear defaults to completed/deleted only. scope:\"all\" requires force:true and no running or backoff jobs. Use ids:[…] (+ force:true to kill active chains) to remove specific tasks.",
     "When woken, act on the message's next item directly; do not ask whether to continue.",
     "If the user says they are going to sleep, wants an overnight/batch run, or asks for work to continue in the background, proactively create a todo and start bg_run without waiting for the tool name. Tell them `/vt halt` stops everything immediately.",
   ],

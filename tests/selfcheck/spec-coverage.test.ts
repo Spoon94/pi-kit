@@ -171,6 +171,18 @@ it("§28 A1-A10 each appear in test text (stale-task cleanup)", () => {
   expect(missing).toEqual([]);
 });
 
+it("§29 C1-C11 each appear in test text (clear by ids)", () => {
+  const spec = readFileSync(join(ROOT, "docs/vigil-todo/design/specs/2026-11-21-vigil-todo-design.md"), "utf8");
+  const section = spec.slice(spec.indexOf("### 29.3"));
+  const ids = [...new Set([...section.matchAll(/\|\s*(C\d+)\s*\|/g)].map((m) => m[1]))];
+  expect(ids).toEqual(["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11"]);
+  const corpus = walk(join(ROOT, "tests"))
+    .filter((f) => !f.endsWith("spec-coverage.test.ts"))
+    .map((f) => readFileSync(f, "utf8")).join("\n");
+  const missing = ids.filter((id) => !new RegExp(`\\b${id}\\b`).test(corpus));
+  expect(missing).toEqual([]);
+});
+
 it("the sub-agent dispatch doc exists and covers the key boundaries (atomic flow/poller/halt/no auto re-attach)", () => {
   const doc = readFileSync(join(ROOT, "docs/vigil-todo/dispatching-agents.md"), "utf8");
   for (const needle of [

@@ -1966,3 +1966,36 @@ it("F165 a first-use bg_run (no prior update) completes the task automatically",
   expect(task.evidence.some((e: any) => e.chainFinal && e.ok && e.known)).toBe(true);
 });
 
+
+it("C8 clearing an id with force kills its real child and never wakes or resurrects it", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-ext-"));
+  setupJobs(cwd, []);
+  const b = emptyBoard();
+  b.tasks = [{ id: 1, subject: "sleepy", status: "in_progress", inProgressSince: 0 }];
+  b.nextId = 2;
+  const branch: unknown[] = [snapshot(b)];
+  const h = makeHarness(cwd, branch, true);
+  vigilTodo(h.api);
+  await h.emit("session_start", { type: "session_start", reason: "startup" });
+  const started = await h.runTool("bg_run", { command: "sleep 10", task_id: 1 });
+  expect(started.isError).toBeFalsy();
+  const store = createJobStore(runDir(cwd));
+  store.load();
+  const pid = store.all().find((j) => j.taskId === 1)!.pid;
+  expect(() => process.kill(pid, 0)).not.toThrow();
+
+  const cleared = await h.runTool("todo", { action: "clear", ids: [1], force: true });
+  expect(cleared.isError).toBeFalsy();
+  vi.useRealTimers();                                  // the kill escalation runs on real timers
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    try { process.kill(pid, 0); } catch { break; }
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  expect(() => process.kill(pid, 0)).toThrow();
+  await new Promise((r) => setTimeout(r, 200));
+
+  const last = (branch.filter((e: any) => e?.customType === "rpiv-todo-state") as any[]).at(-1)?.data;
+  expect(last.tasks).toEqual([]);                             // not resurrected
+  expect(h.notifications.filter((n: string) => n.includes("sleepy"))).toEqual([]);   // no wake
+});

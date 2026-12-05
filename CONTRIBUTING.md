@@ -27,7 +27,4 @@ Before the final PR, confirm at least:
 
 ## Repository conventions
 
-- **English** for `src/`, `extensions/`, `tests/`, and all user-facing docs (enforced for code by `tests/arch/language.test.ts`). The internal design archive under `docs/<name>/design/` stays in its original language by decision.
-- **Guards are proven, not assumed**: every repo-level guard (module boundaries, retired-mechanism scope, CJK-free source, spec↔test coverage, config-consumed) has a test that injects a violation and must fail.
-- **Truth from durable state**: runtime decisions read authoritative, persistent state (the job sidecar), never evictable display data.
-- Rejections and warnings always carry an executable next step.
+Coding, design, versioning, documentation and review conventions live in one place: [`AGENTS.md`](AGENTS.md). Read it before your first change; the rules that can be checked by a test name the test.

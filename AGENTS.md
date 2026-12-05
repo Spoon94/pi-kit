@@ -63,33 +63,23 @@ The enduring rules distilled from the vigil-todo design (R1–R21; R8/R13/R17 re
 - **Design archive** (`docs/<name>/design/`) is excluded from npm (`!docs/**/design`) and may keep its original language.
 - **Specs & self-checks**: new capabilities append the next sequential `## N.` section in the spec with an acceptance table (`### N.3`) and a matching non-self-referencing check in `tests/selfcheck/spec-coverage.test.ts`.
 
-## 6. Before you claim "done" (delivery gate)
+## 6. Before you commit
 
-1. **`npm run verify` exits 0** (`test` + `typecheck` + `coverage:check` — 95% lines / 90% branches / 95% functions, `tests/selfcheck/coverage-gate.test.ts`). Never commit red.
-2. **Release surface in sync** (`tests/selfcheck/release-surface.test.ts`): `package.json`, `package-lock.json`, `CHANGELOG.md` (covering every merged PR), `README.md` + `README.zh-CN.md`, and `docs/<name>/{README,configuration}.md` defaults match `DEFAULTS`/`CONFIG_KEYS`.
-3. **Clean tree & verified push**: never commit `node_modules` (dev symlink; ignored with and without trailing slash in `.gitignore`). Run `git status` and `git ls-remote origin refs/heads/<branch>` — **"pushed" is a claim; verify the remote SHA matches what you report.**
-4. **Never force-push, never push to `main`, never merge your own PR.** Work on a branch; a human merges.
+1. **`npm run verify` exits 0** — `test` + `typecheck` + `coverage:check` (gates: 95% lines / 90% branches / 95% functions, `tests/selfcheck/coverage-gate.test.ts`). A red verify is not a commit.
+2. **Release surface in sync** (`tests/selfcheck/release-surface.test.ts`): `package.json`, `package-lock.json` and the top `CHANGELOG.md` entry agree; `README.md` and `README.zh-CN.md` mention every extension in `pi.extensions`; `docs/<name>/README.md` and `configuration.md` match `DEFAULTS` / `CONFIG_KEYS`.
+3. **Clean tree.** `node_modules` is a dev symlink; it is ignored with and without the trailing slash, so a `??` is fine, a `M` is not.
+4. **Branch and PR.** No direct commits to `main`, no force-push. Repo rulesets block both; the PR template lists what a reviewer expects.
 
-## 7. Reviewing someone else's work (G2 checklist)
+## 7. Verifying a change (yours or someone else's)
 
-Run inside a **detached worktree of the reported SHA** (`git worktree add --detach /tmp/verify-<sha> <sha>`), never on the author's checkout and never with absolute-path imports that resolve into their working tree.
+Run on a **detached worktree of the exact SHA** (`git worktree add --detach /tmp/verify-<sha> <sha>`), never on a checkout someone else is editing and never with absolute-path imports that resolve into their working tree — both produce false verdicts.
 
-1. `git ls-remote origin refs/heads/<branch>` equals the reported SHA.
-2. `git diff --stat main..<sha>` contains no unrelated files or symlinks.
-3. `npm run verify` passes locally inside the detached worktree.
-4. **Changed-branch coverage**: inspect `Uncovered Line #s` — every new/changed branch in the diff actually executed.
-5. **Mutation test**: intentionally break the 1–2 most critical new conditions, confirm new tests turn red, then restore.
-6. **Test diff audit** (`git diff -- tests/`): no weakened assertions, no self-referencing corpus, no literal fakes standing in for real handles.
-7. **Boundary & load-order check**: test the non-obvious order (orchestrator loaded *before* extension, non-empty restored board, pre-existing jobs on disk, foreign `-e` conflict).
+1. `git ls-remote origin refs/heads/<branch>` matches the SHA under review.
+2. `git diff --stat main..<sha>` has no unrelated files and no symlinks.
+3. `npm run verify` passes **in that worktree**.
+4. **Changed branches actually ran.** "Tests pass" does not mean a new `if` executed; look at the uncovered lines for the diff.
+5. **Mutation test the important conditions.** Break one on purpose; the new tests must go red; restore. A test that stays green when the code is broken is a false green.
+6. **Audit the test diff.** No loosened assertions, no self-referencing corpus (a spec-coverage test excludes its own file), no hand-written literal standing in for the real handle.
+7. **Try the non-obvious order.** The defects that survived a green suite were all in the order nobody tried: the orchestrator loaded *before* the extension, a board that *already* had tasks, a job *already* on disk, a foreign `-e` extension.
 
-## 8. Orchestrating agents with pi-kit
-
-Lessons from running multi-agent pipelines on this package; they apply to any orchestrator, not only to ours.
-
-- **Completion is an atomic artefact, not a message.** Have the worker write `<path>.tmp` then `mv` to `<path>`; treat "done" messages and sentinels as fast-path hints, never as the proof.
-- **Dispatch and watch are separate commands.** A command that both dispatches and waits re-dispatches the work on every retry.
-- **Never retry deterministic failures.** Compile and test errors do not fix themselves; a retrying wrapper spins forever and re-dispatches each time.
-- **Lock the pipeline** (`flock` or a PID-checked lock) and **cap the loop** (2–3 rework rounds, a hard timeout per dispatch, escalate repeated identical failures to a human).
-- **Evidence, not prose.** A report counts when its claims are machine-checkable: a remote SHA, an exit code, a test that was red before the fix.
-
-How our own team (architect / tech lead / developer) applies these with `hao` and `herdr` is internal process and lives outside this repo.
+A claim in a report counts when it is machine-checkable — a remote SHA, an exit code, a test name that was red before the fix. Prose is not evidence.

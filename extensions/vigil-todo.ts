@@ -97,7 +97,6 @@ export default function vigilTodo(pi: ExtensionAPI): void {
   let degradedNote: string | undefined;
   const toolMap = new Map<string, ToolDef>();
   let disposed = false;
-  let started = false;
   let unregisterApi: (() => void) | undefined;
   let timer: NodeJS.Timeout | undefined;
   let mergeTimer: NodeJS.Timeout | undefined;
@@ -593,7 +592,6 @@ export default function vigilTodo(pi: ExtensionAPI): void {
   const ensureStarted = (ctx: ExtensionContext): boolean => {
     if (disposed) return false;
     conflict = detectToolConflict(pi.getAllTools(), OWN_SOURCE, OWN_PATH);
-    started = true;
     activeCtx = ctx;
     if (conflict) {
       unregisterApi?.();

@@ -33,7 +33,7 @@ Modes (`onboardingPrompt`): `live` (default) = base sentence + first-run message
 | `bg_list` | List job status and exit codes |
 | `bg_kill` | Cancel an entire retry chain (accepts rootId or any id in the chain) |
 
-A task can be deleted once its jobs are **terminal** (`completed` / `failed` / `killed`). Only jobs that are `running`, in backoff, or pending re-verify block deletion; the rejection names the next step (`bg_kill`, `park`, or `/vt clear settled`). Deleting a task also purges its finished job chains so they never wake anyone later.
+Use `todo({ action: "clear", ids: [86, 188] })` to remove specific tasks (mutually exclusive with `scope`); add `force:true` to kill the listed active chains first — other tasks' jobs are never touched. A task can be deleted once its jobs are **terminal** (`completed` / `failed` / `killed`). Only jobs that are `running`, in backoff, or pending re-verify block deletion; the rejection names the next step (`bg_kill`, `park`, or `/vt clear settled`). Deleting a task also purges its finished job chains so they never wake anyone later.
 
 `todo` adds only `verify` to its action enum; all other intents use `update` + fields:
 

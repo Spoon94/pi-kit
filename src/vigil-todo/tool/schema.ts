@@ -41,7 +41,8 @@ export const TodoParamsSchema = Type.Object({
   scope: Type.Optional(Type.Union(["completed", "deleted", "settled", "all"].map((s) => Type.Literal(s)), {
     description: "Clear scope: completed/deleted/settled (default)/all (requires force).",
   })),
-  force: Type.Optional(Type.Boolean({ description: "Must be true for scope:\"all\", and no running/backoff chains." })),
+  force: Type.Optional(Type.Boolean({ description: "Must be true for scope:\"all\", and no running/backoff chains; with ids it kills the listed active chains before clearing." })),
+  ids: Type.Optional(Type.Array(Type.Number(), { description: "Clear only these task ids (mutually exclusive with scope). Missing ids fail atomically." })),
   verify: Type.Optional(VerifySpec),
   // Read-only fields: declared in the schema for display, but the reducer rejects them (R16)
   jobs: Type.Optional(Type.Array(Type.String(), { description: "Read-only: bound job ids; the model cannot pass this." })),

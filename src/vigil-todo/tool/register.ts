@@ -1,5 +1,6 @@
 import { appendEvidence } from "../board/evidence.js";
 import { applyCleanup, markPurged, planCleanup } from "../board/cleanup.js";
+import { snapshotJobFacts } from "../../shared/bg/facts.js";
 import { checkStructure, type MutationParams, type RuleContext } from "../board/invariants.js";
 import { applyMutation } from "../board/reducer.js";
 import type { BoardState, Task } from "../board/types.js";
@@ -120,17 +121,37 @@ export function createTodoTool(deps: ToolDeps, guidance: ToolGuidance = DEFAULT_
       }
       const state = deps.board();
       if (p.action === "clear") {
-        const plan = planCleanup(state, p.scope, p.force, deps.ruleCtx().facts);
+        const plan = planCleanup(state, p.scope, p.force, snapshotJobFacts(deps.jobs), p.ids);
         if (plan.error) return buildResult(asRecord(p), state, { kind: "error", message: plan.error });
-        const next = applyCleanup(state, plan, deps.now());
-        const roots = markPurged(deps.jobs, plan.remove, state.tasks);
+
+        // 1) Kill only the chains of the explicitly listed active tasks (ids + force:true).
+        const killRoots = new Set<string>();
+        if (plan.kill.length) {
+          const killSet = new Set(plan.kill);
+          for (const j of deps.jobs.all()) {
+            if (j.taskId !== undefined && killSet.has(j.taskId)) killRoots.add(j.rootId);
+          }
+          for (const root of killRoots) deps.kill(root, "self");
+        }
+
+        // 2) Mark purged before committing the board so late exits cannot wake or resurrect anything.
+        const roots = plan.remove.length ? markPurged(deps.jobs, plan.remove, state.tasks) : [];
+
+        // 3) Physically remove the tasks; only a real removal writes a snapshot.
+        const next = plan.remove.length ? applyCleanup(state, plan, deps.now()) : state;
         const result = buildResult(asRecord(p), next, { kind: "clear", count: plan.remove.length });
         const notes: string[] = [];
-        if (plan.skipped.length) notes.push(`skipped (running jobs): ${plan.skipped.map((i) => `#${i}`).join(" ")}`);
+        if (killRoots.size) notes.push(`killed ${killRoots.size} chains`);
+        if (plan.skipped.length) {
+          const hint = p.ids !== undefined ? " (pass force:true to kill & clear, or bg_kill)" : "";
+          notes.push(`skipped (active jobs): ${plan.skipped.map((i) => `#${i}`).join(" ")}${hint}`);
+        }
         if (roots.length) notes.push(`purged ${roots.length} chains`);
         if (notes.length) result.content[0].text += ` · ${notes.join(" · ")}`;
-        deps.commit(next);
-        deps.appendEntry("rpiv-todo-state", result.details);
+        if (plan.remove.length > 0) {
+          deps.commit(next);
+          deps.appendEntry("rpiv-todo-state", result.details);
+        }
         return result;
       }
       const r = applyMutation(state, p, deps.ruleCtx());

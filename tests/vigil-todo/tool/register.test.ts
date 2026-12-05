@@ -513,3 +513,81 @@ it("S4 a task with several jobs stays undeletable while any chain is active; del
   expect(jobs.get("bg_run")?.purged).toBe(true);
   expect(jobs.get("bg_other")?.purged).toBeUndefined();          // another task's chain untouched
 });
+
+it("C7 ids + force kills only the listed active chains and reports it", async () => {
+  const jobs = createJobStore(mkdtempSync(join(tmpdir(), "vigil-reg-")));
+  const base = { label: "l", command: "true", logPath: "/tmp/x", cwd: "/tmp", pid: 1, exitCodeKnown: true,
+    fpVerdict: "fresh", interferers: [], attempt: 1, sessionId: "S", evidenceApplied: true, finalized: true, notifyState: "acked" };
+  jobs.put({ ...base, id: "bg_1", rootId: "bg_1", status: "running", exitCode: null, exitCodeKnown: false, startedAt: 1, endedAt: null, taskId: 1 } as never);
+  jobs.put({ ...base, id: "bg_200", rootId: "bg_200", status: "running", exitCode: null, exitCodeKnown: false, startedAt: 1, endedAt: null, taskId: 200 } as never);
+  const b = emptyBoard();
+  b.tasks = [
+    { id: 1, subject: "active", status: "in_progress", jobs: ["bg_1"] },
+    { id: 2, subject: "done", status: "completed" },
+    { id: 200, subject: "other", status: "in_progress", jobs: ["bg_200"] },
+  ];
+  b.nextId = 201;
+  const killed: string[] = [];
+  const deps = toolDeps(b, { jobs, kill: (id) => { killed.push(id); }, ruleCtx: () => ({ wipLimit: 2, now: 1, facts: jobFactsOf(jobs) }) });
+  const r = await createTodoTool(deps).execute({ action: "clear", ids: [1, 2], force: true });
+  expect(r.isError).toBeFalsy();
+  expect(killed).toEqual(["bg_1"]);                          // #200's chain untouched
+  expect(r.content[0].text).toContain("killed 1 chains");
+  expect(jobs.get("bg_1")?.purged).toBe(true);
+  expect(jobs.get("bg_200")?.purged).toBeUndefined();
+});
+
+it("C6 ids without force skips active tasks and points at force/bg_kill", async () => {
+  const jobs = createJobStore(mkdtempSync(join(tmpdir(), "vigil-reg-")));
+  jobs.put({ id: "bg_1", rootId: "bg_1", label: "l", command: "true", logPath: "/tmp/x", cwd: "/tmp", pid: 1,
+    status: "running", exitCode: null, exitCodeKnown: false, startedAt: 1, endedAt: null, taskId: 1,
+    fpVerdict: "fresh", interferers: [], attempt: 1, sessionId: "S", evidenceApplied: false, notifyState: "pending" } as never);
+  const b = emptyBoard();
+  b.tasks = [{ id: 1, subject: "active", status: "in_progress", jobs: ["bg_1"] }, { id: 2, subject: "done", status: "completed" }];
+  b.nextId = 3;
+  const commits: number[] = [];
+  let snapshots = 0;
+  const deps = toolDeps(b, {
+    jobs,
+    commit: (s) => commits.push(s.tasks.length),
+    appendEntry: () => { snapshots++; },
+    ruleCtx: () => ({ wipLimit: 2, now: 1, facts: jobFactsOf(jobs) }),
+  });
+  const r = await createTodoTool(deps).execute({ action: "clear", ids: [1, 2] });
+  expect(r.content[0].text).toContain("skipped (active jobs): #1");
+  expect(r.content[0].text).toContain("force:true");
+  expect(commits).toEqual([1]);                              // only #2 removed, #1 stays
+
+  const onlySkipped = await createTodoTool(toolDeps(b, {
+    jobs, commit: (s) => commits.push(s.tasks.length), appendEntry: () => { snapshots++; },
+    ruleCtx: () => ({ wipLimit: 2, now: 1, facts: jobFactsOf(jobs) }),
+  })).execute({ action: "clear", ids: [1] });
+  expect(onlySkipped.isError).toBeFalsy();
+  expect(snapshots).toBe(1);                                 // no empty snapshot for an all-skipped clear
+});
+
+it("C9 halted freezes clear ids + force before planning", async () => {
+  const b = emptyBoard();
+  b.tasks = [{ id: 1, subject: "a", status: "in_progress" }];
+  b.nextId = 2;
+  b.counters.halted = true;
+  const killed: string[] = [];
+  const r = await createTodoTool(toolDeps(b, { kill: (id) => { killed.push(id); } })).execute({ action: "clear", ids: [1], force: true });
+  expect(r.isError).toBe(true);
+  expect(r.content[0].text.toLowerCase()).toContain("halt");
+  expect(killed).toEqual([]);
+});
+
+it("C10b a scope clear still reports skipped active jobs without the ids hint", async () => {
+  const jobs = createJobStore(mkdtempSync(join(tmpdir(), "vigil-reg-")));
+  jobs.put({ id: "bg_1", rootId: "bg_1", label: "l", command: "true", logPath: "/tmp/x", cwd: "/tmp", pid: 1,
+    status: "running", exitCode: null, exitCodeKnown: false, startedAt: 1, endedAt: null, taskId: 1,
+    fpVerdict: "fresh", interferers: [], attempt: 1, sessionId: "S", evidenceApplied: false, notifyState: "pending" } as never);
+  const b = emptyBoard();
+  b.tasks = [{ id: 1, subject: "active", status: "completed", jobs: ["bg_1"] }];
+  b.nextId = 2;
+  const r = await createTodoTool(toolDeps(b, { jobs, ruleCtx: () => ({ wipLimit: 1, now: 1, facts: jobFactsOf(jobs) }) }))
+    .execute({ action: "clear", scope: "settled" });
+  expect(r.content[0].text).toContain("skipped (active jobs): #1");
+  expect(r.content[0].text).not.toContain("force:true");
+});

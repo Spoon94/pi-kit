@@ -77,7 +77,7 @@ export function applyMutation(state: BoardState, p: MutationParams, ctx: RuleCon
   }
 
   if (p.action === "clear") {
-    const plan = planCleanup(state, p.scope, p.force, ctx.facts);
+    const plan = planCleanup(state, p.scope, p.force, ctx.facts, p.ids);
     if (plan.error) return err(state, plan.error);
     return { state: applyCleanup(state, plan, ctx.now), op: { kind: "clear", count: plan.remove.length } };
   }

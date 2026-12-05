@@ -1894,3 +1894,39 @@ whole-row truncation. The same rule protects the merged
 | A8 | Safe semantics | Halted sessions skip cleanup; WIP semantics unchanged |
 | A9 | Performance | Nothing expired ⇒ 0 sidecar writes, 0 snapshots; one batch ⇒ 1 sidecar write |
 | A10 | Docs + suite | `configuration.md` matches `CONFIG_KEYS`; `npm run verify` green |
+
+---
+
+## 29. Targeted cleanup: `clear` with `ids`
+
+### 29.1 Problem
+
+`clear` only accepted a scope (`completed` / `deleted` / `settled` / `all`), so removing a handful of specific tasks meant clearing whole status classes or leaving stale entries behind.
+
+### 29.2 Rules
+
+| # | Requirement |
+|---|---|
+| 1 | `planCleanup(state, scope, force, facts, ids?)`: `ids` and `scope` are mutually exclusive (both given ⇒ error naming the alternative). |
+| 2 | `ids` must be a non-empty array of safe integers; duplicates are collapsed in first-seen order; any id missing from `state.tasks` fails atomically with every missing id listed (0 removals, 0 kills). |
+| 3 | Candidates are any existing tasks, including `deleted` tombstones (clear is a physical removal, unlike the soft `delete`). |
+| 4 | Without `force`, tasks with running / backoff / undecided-reverify jobs go to `skipped` (partial success, no signals) and the receipt points at `force:true` or `bg_kill`; an all-skipped clear writes no snapshot. |
+| 5 | With `force:true`, only the chains of the listed active tasks are killed (`kill` in the plan; the executor calls `kill(root, "self")`), then every removed task's chains are marked `purged` before the board commit. Other tasks' jobs are never touched. |
+| 6 | `halted` keeps freezing `clear` at the tool entry, before planning. The `update`-side rules, WIP limits and evidence integrity are unchanged; the `/vt clear` command surface is untouched. |
+| 7 | Cost stays O(T + J + K): one `snapshotJobFacts` pass, one `Map` over tasks, and single passes for kill roots / purge / removal. |
+
+### 29.3 Acceptance cases
+
+| # | Case | Expectation |
+|---|---|---|
+| C1 | `ids` with mixed statuses | Only the listed tasks are removed; other tasks and history stay; their chains are purged; `blockedBy` entries pointing at removed ids are dropped; counters unchanged |
+| C2 | `ids` + `scope` | Error naming the mutually exclusive choice; nothing removed or killed |
+| C3 | `ids` validation | Empty array, non-array, `1.5`, `NaN`, `Infinity` rejected; duplicates collapsed |
+| C4 | Missing id | Atomic failure listing every missing id; listed existing ids untouched, 0 chains killed |
+| C5 | `deleted` tombstone | Listed tombstones are physically removed and their chains purged |
+| C6 | Active jobs without `force` | Partial success: inactive ids removed, active ids skipped, no signals, receipt hints `force:true`/`bg_kill`; all-skipped writes no snapshot |
+| C7 | `ids` + `force:true` | Only the listed active chains are killed (`killed N chains`), other tasks' running jobs untouched |
+| C8 | Real child + forced clear | The child is terminated, no throw, the task is not resurrected and no wake message is sent |
+| C9 | Halted board | `clear` with `ids` + `force:true` is frozen at the tool entry; nothing removed or killed |
+| C10 | Existing scope/`/vt clear` | `settled`/`completed`/`deleted`/`all` semantics and the `/vt clear` command unchanged |
+| C11 | Performance and gates | O(T+J+K) path, docs and spec-coverage updated, `npm run verify` green |

@@ -44,7 +44,8 @@ The enduring rules distilled from the vigil-todo design (R1–R21; R8/R13/R17 re
 - **Multi-extension & programmatic API (zero backdoors)**:
   - Check tool conflicts via `pi.getAllTools()` at startup (`detectToolConflict`); when `sourceInfo.source === "cli"`, disambiguate using `sourceInfo.path` so foreign `-e` extensions are still caught.
   - Share per-directory job state via `src/shared/bg/service.ts` on `globalThis[Symbol.for("pi-kit.shared-bg.entries")]` (pi loads extensions with `jiti moduleCache:false`; never "simplify" to a module `Map`). On shutdown, call `releaseOwner` — never tear down another owner's watches.
-  - Expose programmatic handles at **factory time** via `src/shared/api/registry.ts` under `Symbol.for("pi-kit.<ext>.api")` with token-checked unregister and shutdown disposal. Every API method **must** run through the same execution gateway (`invokeTool`: `preflight` + `halted` + `ToolDef.execute` + flush) as LLM tools — calling `deps` or the reducer directly is a backdoor and will be rejected.
+  - **Cross-process is out of scope**: the shared store is per-process. Two `pi` processes on the same `cwd` share `/tmp/bg-run/<hash(cwd)>/jobs.json` and overwrite each other; run concurrent agents in separate worktrees.
+- Expose programmatic handles at **factory time** via `src/shared/api/registry.ts` under `Symbol.for("pi-kit.<ext>.api")` with token-checked unregister and shutdown disposal. Every API method **must** run through the same execution gateway (`invokeTool`: `preflight` + `halted` + `ToolDef.execute` + flush) as LLM tools — calling `deps` or the reducer directly is a backdoor and will be rejected.
 
 ## 4. Versioning & releases
 
@@ -81,17 +82,14 @@ Run inside a **detached worktree of the reported SHA** (`git worktree add --deta
 6. **Test diff audit** (`git diff -- tests/`): no weakened assertions, no self-referencing corpus, no literal fakes standing in for real handles.
 7. **Boundary & load-order check**: test the non-obvious order (orchestrator loaded *before* extension, non-empty restored board, pre-existing jobs on disk, foreign `-e` conflict).
 
-## 8. Unattended orchestration & roles
+## 8. Orchestrating agents with pi-kit
 
-- **One agent, one worktree**: separate `pi` processes on the same `cwd` share `/tmp/bg-run/<hash(cwd)>/jobs.json` and overwrite each other (the in-process singleton cannot help across processes).
-- **Completion is an atomic file, not prose**: write `<path>.tmp` then `mv` to `<path>`; treat `hao done` / sentinels as fast-path hints, never the sole source of truth (`--mode file`).
-- **Separate dispatch from watch**: never mix one-shot dispatch and polling in one retryable command.
-- **Never retry deterministic failures**: disable outer retries (`retries: 0` or a non-retrying watcher) for compile/test/dispatch pipelines; lock scripts with `flock` / PID-checked lock; cap rework at 2–3 rounds with hard per-dispatch timeouts and escalate repeated identical failures to a human.
+Lessons from running multi-agent pipelines on this package; they apply to any orchestrator, not only to ours.
 
-| Role | Owns | Does not |
-|---|---|---|
-| `architect` | G1 design + acceptance criteria, G3 final verdict | implement, poll/wait |
-| `tech lead` | decompose, dispatch, run G2 checklist on detached worktree | skip G2 because tests are green |
-| `developer` | implement, verify locally, push, report machine-checkable evidence | open/merge final PRs, claim "pushed" without `ls-remote` |
+- **Completion is an atomic artefact, not a message.** Have the worker write `<path>.tmp` then `mv` to `<path>`; treat "done" messages and sentinels as fast-path hints, never as the proof.
+- **Dispatch and watch are separate commands.** A command that both dispatches and waits re-dispatches the work on every retry.
+- **Never retry deterministic failures.** Compile and test errors do not fix themselves; a retrying wrapper spins forever and re-dispatches each time.
+- **Lock the pipeline** (`flock` or a PID-checked lock) and **cap the loop** (2–3 rework rounds, a hard timeout per dispatch, escalate repeated identical failures to a human).
+- **Evidence, not prose.** A report counts when its claims are machine-checkable: a remote SHA, an exit code, a test that was red before the fix.
 
-A report is trusted only on **machine-checkable evidence** (remote SHA, `verify` exit code, red-before/green-after test output). Prose is not evidence.
+How our own team (architect / tech lead / developer) applies these with `hao` and `herdr` is internal process and lives outside this repo.

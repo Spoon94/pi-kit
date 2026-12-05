@@ -2,6 +2,15 @@
 
 ## [0.3.1] - 2026-12-05
 
+### Added
+
+- **`relay-bg` extension (enabled by default)**: bash calls with a long `timeout` are moved to a background job instead of blocking the agent turn, and the model is woken with the log tail on completion. Reuses the shared background layer; works alongside `vigil-todo` (jobs visible in `bg_list`, bindable) and on its own. Config: `relayBg.enabled`, `relayBg.defaultTimeoutSeconds`, `relayBg.thresholdSeconds`.
+- **Shared background layer `src/shared/bg/`**: the job store/monitor extracted from `vigil-todo` so extensions can share one execution engine.
+
+### Fixed
+
+- **`jobs.json` no longer overwritten between extensions**: `vigil-todo` and `relay-bg` each held a private in-memory store over the same file (last-writer-wins). They now share one per-directory store and monitor; exits are dispatched only to the owning extension, and a shutdown no longer dismantles the other's monitors.
+
 ### Changed
 
 - **Stale tasks are cleaned up automatically.** `taskRetentionMs` now defaults to **7 days** (was `0` = off).

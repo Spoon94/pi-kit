@@ -173,7 +173,8 @@ it("§28 A1-A10 each appear in test text (stale-task cleanup)", () => {
 
 it("§29 C1-C11 each appear in test text (clear by ids)", () => {
   const spec = readFileSync(join(ROOT, "docs/vigil-todo/design/specs/2026-11-21-vigil-todo-design.md"), "utf8");
-  const section = spec.slice(spec.indexOf("### 29.3"));
+  const end = spec.indexOf("## 30.");
+  const section = spec.slice(spec.indexOf("### 29.3"), end > 0 ? end : undefined);
   const ids = [...new Set([...section.matchAll(/\|\s*(C\d+)\s*\|/g)].map((m) => m[1]))];
   expect(ids).toEqual(["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11"]);
   const corpus = walk(join(ROOT, "tests"))

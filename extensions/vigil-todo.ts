@@ -1,4 +1,5 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -23,6 +24,7 @@ import { spawnJob, takeChild, trackSpawned, type SpawnRequest } from "../src/sha
 import { runDir, type JobStore } from "../src/shared/bg/store.js";
 import { flushShared, getSharedJobStore, onJobExit, releaseOwner, watchOwned } from "../src/shared/bg/service.js";
 import type { Job } from "../src/shared/bg/types.js";
+import type { Task } from "../src/vigil-todo/board/types.js";
 import { createConfigLoader } from "../src/vigil-todo/lib/config.js";
 import { quantizeNow } from "../src/vigil-todo/lib/format.js";
 import { collectFingerprint } from "../src/vigil-todo/lib/fingerprint.js";
@@ -45,6 +47,11 @@ import { WAKE_CUSTOM_TYPE, composeWake } from "../src/vigil-todo/wake/compose.js
 import { needsTimer, recoveryWake, settleSend, tryDeliver, undeliveredRoots, wakeDelayMs } from "../src/vigil-todo/wake/deliver.js";
 
 const OWN_SOURCE = "pi-kit";
+// pi reports every `-e` extension as source "cli"; the extension's own path disambiguates us from
+// a foreign cli extension that also registers a `todo` tool.
+const OWN_PATH = (() => {
+  try { return realpathSync(fileURLToPath(import.meta.url)); } catch { return undefined; }
+})();
 const BOARD_CUSTOM_TYPE = "rpiv-todo-state";
 
 function configPath(): string {
@@ -585,10 +592,8 @@ export default function vigilTodo(pi: ExtensionAPI): void {
 
   const ensureStarted = (ctx: ExtensionContext): boolean => {
     if (disposed) return false;
-    if (!started) {
-      conflict = detectToolConflict(pi.getAllTools(), OWN_SOURCE);
-      started = true;
-    }
+    conflict = detectToolConflict(pi.getAllTools(), OWN_SOURCE, OWN_PATH);
+    started = true;
     activeCtx = ctx;
     if (conflict) {
       unregisterApi?.();
@@ -597,6 +602,7 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     }
     initSession(ctx);
     registerTools(getGuidance());
+    wire();
     return true;
   };
 
@@ -673,24 +679,28 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     };
     const api: VigilTodoApi = {
       version: 1,
-      isActive: () => !disposed && !conflict && sid !== "",
+      isActive: () => !disposed && !conflict,
       async createTask(input: CreateTaskInput, ctx?: ExtensionContext): Promise<ApiResult<{ taskId: number; task: never }>> {
-        const before = new Set(boards.get(sid).tasks.map((t) => t.id));
         const r = await invokeTool("todo", { action: "create", ...input }, ctx);
         const err = firstError(r, "create failed");
         if (err) return { ok: false, error: err };
-        const task = boards.get(sid).tasks.find((t) => !before.has(t.id));
-        if (!task) return { ok: false, error: "task not found after create" };
+        const tasks = ((r as { details?: { tasks?: Task[] } })?.details?.tasks ?? []);
+        const task = tasks[tasks.length - 1];              // create appends; read the tool result, never a stale snapshot
+        if (!task) return { ok: false, error: "task not found in the create result" };
         return { ok: true, data: { taskId: task.id, task: task as never } };
       },
       async startJob(input: StartJobInput, ctx?: ExtensionContext): Promise<ApiResult<{ jobId: string; taskId: number }>> {
-        const before = new Set(jobs.all().map((j) => j.id));
         const r = await invokeTool("bg_run", { command: input.command, task_id: input.taskId, label: input.label }, ctx);
         const err = firstError(r, "bg_run failed");
         if (err) return { ok: false, error: err };
-        const job = jobs.all().find((j) => !before.has(j.id));
-        if (!job) return { ok: false, error: "job not found after start" };
-        return { ok: true, data: { jobId: job.id, taskId: job.taskId ?? input.taskId ?? 0 } };
+        // Read the result (never a pre-call snapshot): the bound task carries the new job id.
+        const tasks = ((r as { details?: { tasks?: Task[] } })?.details?.tasks ?? []);
+        const task = input.taskId !== undefined
+          ? tasks.find((t) => t.id === input.taskId)
+          : tasks.find((t) => (t.jobs?.length ?? 0) > 0 && t.status === "in_progress");
+        const jobId = task?.jobs?.[task.jobs.length - 1];
+        if (!task || !jobId) return { ok: false, error: "job not found in the bg_run result" };
+        return { ok: true, data: { jobId, taskId: task.id } };
       },
       async list(opts, ctx) {
         const r = await invokeTool("todo", { action: "list", includeDeleted: opts?.includeDeleted }, ctx);
@@ -702,11 +712,12 @@ export default function vigilTodo(pi: ExtensionAPI): void {
         return { ok: true, data: { tasks, jobs: jobs.all() } };
       },
       async killJob(jobId: string, ctx?: ExtensionContext): Promise<ApiResult<{ rootId: string; jobs: string[] }>> {
-        const rootId = jobs.get(jobId)?.rootId ?? jobId;
         const r = await invokeTool("bg_kill", { job_id: jobId }, ctx);
         const err = firstError(r, "bg_kill failed");
         if (err) return { ok: false, error: err };
-        return { ok: true, data: { rootId, jobs: jobs.all().filter((j) => j.rootId === rootId).map((j) => j.id) } };
+        const d = (r as { details?: { rootId?: string; jobs?: string[] } })?.details;
+        if (!d?.rootId) return { ok: false, error: "bg_kill returned no chain details" };
+        return { ok: true, data: { rootId: d.rootId, jobs: d.jobs ?? [] } };
       },
       todo(params: Record<string, unknown>, ctx?: ExtensionContext): Promise<unknown> {
         return invokeTool("todo", params, ctx);
@@ -1045,17 +1056,10 @@ export default function vigilTodo(pi: ExtensionAPI): void {
   });
 
   pi.on("session_start", (_event, ctx) => {
-    conflict = detectToolConflict(pi.getAllTools(), OWN_SOURCE);
-    activeCtx = ctx;
-    if (conflict) {
-      unregisterApi?.();
-      unregisterApi = undefined;
+    if (!ensureStarted(ctx)) {
       notify("vigil-todo: the todo tool is provided by another extension (old package not uninstalled); this extension registers no event handlers", "error");
       return;
     }
-    initSession(ctx);
-    registerTools(getGuidance());           // config-overridden guidance (re-register only if it differs from the load-time default)
-    wire();
     registerCollapseShortcut();
     registerHaltShortcut();
     refreshOverlay();

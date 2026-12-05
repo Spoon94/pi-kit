@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import vigilTodo from "../../../extensions/vigil-todo.js";
 import { getVigilTodoApi, type VigilTodoApi } from "../../../src/vigil-todo/api.js";
+import { createJobStore, runDir } from "../../../src/shared/bg/store.js";
 import { emptyBoard, type Task } from "../../../src/vigil-todo/board/types.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -47,7 +48,9 @@ it("P1 the handle exists right after the factory and createTask+startJob work fr
   const branch: unknown[] = [snapshot([], 1)];
   const h = harness(cwd, branch);
   const vt = getVigilTodoApi();
-  expect(vt?.isActive()).toBe(false);                       // not started yet
+  // M2: the handle is usable as soon as the factory ran — the README pattern must work when an
+  // orchestrator's session_start fires before vigil-todo's own.
+  expect(vt?.isActive()).toBe(true);
   await h.start();
   expect(vt!.isActive()).toBe(true);
   const created = await vt!.createTask({ subject: "api task" }, h.ctx);
@@ -167,10 +170,12 @@ it("P8 list, killJob and todo(park) go through the real tools", async () => {
 it("P9 a foreign todo tool disables the API and unregisters the handle", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "vigil-api-"));
   const h = harness(cwd, [snapshot([], 1)], [{ name: "todo", sourceInfo: { source: "npm:@juicesharp/rpiv-todo" } }]);
+  const vt = getVigilTodoApi()!;                              // real handle captured before start
   await h.start();
-  expect(getVigilTodoApi()).toBeUndefined();
-  const stale = { isActive: () => false };
-  expect(stale.isActive()).toBe(false);
+  expect(getVigilTodoApi()).toBeUndefined();                  // conflict unregisters it
+  expect(vt.isActive()).toBe(false);
+  const r = await vt.createTask({ subject: "conflicted" }, h.ctx);
+  expect(r.ok).toBe(false);
   h.shutdown();
 });
 
@@ -235,4 +240,83 @@ it("P8b list filters, unknown kill target and disposed calls all behave", async 
     const failed = r?.ok === false || r?.isError === true;
     expect(failed).toBe(true);
   }
+});
+
+it("M1 createTask/startJob report the newly created ids even when the board already has tasks and jobs", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-api-"));
+  const branch: unknown[] = [snapshot([
+    { id: 1, subject: "old one", status: "pending" },
+    { id: 2, subject: "old two", status: "pending" },
+  ] as Task[], 3)];
+  const h = harness(cwd, branch);
+  await h.start();
+  const vt = getVigilTodoApi()!;
+  const c = await vt.createTask({ subject: "new task" }, h.ctx);
+  expect(c.ok).toBe(true);
+  expect((c as any).data.taskId).toBe(3);                     // not the stale #1
+  const s = await vt.startJob({ taskId: 3, command: "true" }, h.ctx);
+  expect(s.ok).toBe(true);
+  expect((s as any).data.taskId).toBe(3);
+  const jobsNow = ((await vt.list({}, h.ctx)) as any).data.jobs;
+  expect(jobsNow.map((j: any) => j.id)).toContain((s as any).data.jobId);   // not a historical disk job
+  await waitFor(() => h.sent.length > 0);
+  h.shutdown();
+});
+
+it("M1b killJob reports the chain from the bg_kill result after a cwd/session switch", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-api-"));
+  const branch: unknown[] = [snapshot([], 1)];
+  const h = harness(cwd, branch);
+  await h.start();
+  const vt = getVigilTodoApi()!;
+  const c = await vt.createTask({ subject: "kill" }, h.ctx);
+  const s = await vt.startJob({ taskId: (c as any).data.taskId, command: "sleep 5" }, h.ctx);
+  const jobId = (s as any).data.jobId;
+  const k = await vt.killJob(jobId, h.ctx);
+  expect(k.ok).toBe(true);
+  expect((k as any).data.rootId).toBe(jobId);
+  expect((k as any).data.jobs).toEqual([jobId]);
+  h.shutdown();
+});
+
+it("M3 a foreign cli extension with its own path is still a conflict", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-api-"));
+  const h = harness(cwd, [snapshot([], 1)], [{ name: "todo", sourceInfo: { source: "cli", path: "/tmp/foreign-todo-ext.ts" } }]);
+  const vt = getVigilTodoApi()!;
+  await h.start();
+  expect(getVigilTodoApi()).toBeUndefined();
+  expect(vt.isActive()).toBe(false);
+  h.shutdown();
+});
+
+it("M1c startJob without a task id derives the bound task from the result", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-api-"));
+  const branch: unknown[] = [snapshot([{ id: 1, subject: "only active", status: "in_progress" }] as Task[], 2)];
+  const h = harness(cwd, branch);
+  await h.start();
+  const vt = getVigilTodoApi()!;
+  const s = await vt.startJob({ command: "true" }, h.ctx);
+  expect(s.ok).toBe(true);
+  expect((s as any).data.taskId).toBe(1);
+  await waitFor(() => h.sent.length > 0);
+  h.shutdown();
+});
+
+it("M1d an orchestrator calling before session_start gets the new ids, not restored ones", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-api-"));
+  createJobStore(runDir(cwd)).save();                        // empty store on disk
+  const branch: unknown[] = [snapshot([
+    { id: 1, subject: "restored one", status: "pending" },
+    { id: 2, subject: "restored two", status: "pending" },
+  ] as Task[], 3)];
+  const h = harness(cwd, branch);
+  const vt = getVigilTodoApi()!;
+  const c = await vt.createTask({ subject: "brand new" }, h.ctx);   // ensureStarted loads [1,2] first
+  expect(c.ok).toBe(true);
+  expect((c as any).data.taskId).toBe(3);                     // old code reported #1
+  const s = await vt.startJob({ taskId: 3, command: "true" }, h.ctx);
+  expect(s.ok).toBe(true);
+  expect((s as any).data.jobId).not.toContain("old");
+  await waitFor(() => h.sent.length > 0);
+  h.shutdown();
 });

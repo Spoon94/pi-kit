@@ -144,3 +144,20 @@ describe("completion gate and field side effects (coverage hardening)", () => {
     expect(r.state.tasks[0].evidence?.[0].accepted).toBe(true);
   });
 });
+
+it("addBlockedBy rejects unsafe ids, self, missing, deleted targets and cycles", () => {
+  const base = { ...emptyBoard(), tasks: [
+    { id: 1, subject: "a", status: "pending" as const },
+    { id: 2, subject: "b", status: "pending" as const, blockedBy: [1] },
+    { id: 3, subject: "gone", status: "deleted" as const },
+  ], nextId: 4 };
+  expect(applyMutation(base, { action: "update", id: 2, addBlockedBy: [1.5] }, ctx()).op.kind).toBe("error");
+  expect(applyMutation(base, { action: "update", id: 2, addBlockedBy: [2] }, ctx()).op.kind).toBe("error");
+  expect(applyMutation(base, { action: "update", id: 2, addBlockedBy: [99] }, ctx()).op.kind).toBe("error");
+  expect(applyMutation(base, { action: "update", id: 1, addBlockedBy: [3] }, ctx()).op.kind).toBe("error");
+  // 1 already depends on 2 through the graph? 2 is blocked by 1, so adding 1 -> 2 closes a cycle.
+  const cycle = applyMutation(base, { action: "update", id: 1, addBlockedBy: [2] }, ctx());
+  expect(cycle.op.kind).toBe("error");
+  if (cycle.op.kind === "error") expect(cycle.op.message).toContain("cycle");
+  expect(applyMutation(base, { action: "update", id: 2, addBlockedBy: [1], removeBlockedBy: [1] }, ctx()).op.kind).toBe("error");
+});

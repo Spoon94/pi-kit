@@ -46,3 +46,11 @@ Because the report file persists, re-running the same command after the watcher 
 ## 5. fp:stale is expected for this kind of job
 
 Sub-agents modify files, so `fpStart` differs from `fpEnd` ⇒ `fp:stale` is normal, not a fault. Set `task.verify.command` (a real test suite) on the task; autofill triggers a reverify and runs that command for real, confirming completion with evidence instead of a fingerprint. Intended changes may also be explicitly waived with `accept:"stale"`.
+
+## In-process orchestrators
+
+Extensions running in the same pi process can skip the tool layer entirely and use the programmatic API
+(`Symbol.for("pi-kit.vigil-todo.api")`, see README "Programmatic API"). It enforces the same discipline
+as the tools. A polling job started this way is indistinguishable from one started with `bg_run`, so its
+completion wakes the model through the usual channel. External OS scripts remain cross-process: they
+participate by writing the report file the polling job waits for.

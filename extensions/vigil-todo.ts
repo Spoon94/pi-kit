@@ -1,4 +1,5 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -23,6 +24,7 @@ import { spawnJob, takeChild, trackSpawned, type SpawnRequest } from "../src/sha
 import { runDir, type JobStore } from "../src/shared/bg/store.js";
 import { flushShared, getSharedJobStore, onJobExit, releaseOwner, watchOwned } from "../src/shared/bg/service.js";
 import type { Job } from "../src/shared/bg/types.js";
+import type { Task } from "../src/vigil-todo/board/types.js";
 import { createConfigLoader } from "../src/vigil-todo/lib/config.js";
 import { quantizeNow } from "../src/vigil-todo/lib/format.js";
 import { collectFingerprint } from "../src/vigil-todo/lib/fingerprint.js";
@@ -33,6 +35,8 @@ import {
   preflight, type ToolDef, type ToolDeps,
 } from "../src/vigil-todo/tool/register.js";
 import { createGuidanceLoader, DEFAULT_GUIDANCE, type ToolGuidance } from "../src/vigil-todo/tool/guidance.js";
+import { registerApi } from "../src/shared/api/registry.js";
+import type { ApiResult, CreateTaskInput, StartJobInput, VigilTodoApi } from "../src/vigil-todo/api.js";
 import { FIRST_RUN_MESSAGE, ONBOARDING_MESSAGE_TYPE, ONBOARDING_SECTION, createOnboardingCache } from "../src/vigil-todo/tool/onboarding.js";
 import { createOverlayController } from "../src/vigil-todo/ui/overlay.js";
 import { WIDGET_KEY, STATUS_KEY, panelStamp, renderDoctor, renderPanel, renderStatus, renderTodos, samePanelStamp } from "../src/vigil-todo/ui/panel.js";
@@ -43,6 +47,11 @@ import { WAKE_CUSTOM_TYPE, composeWake } from "../src/vigil-todo/wake/compose.js
 import { needsTimer, recoveryWake, settleSend, tryDeliver, undeliveredRoots, wakeDelayMs } from "../src/vigil-todo/wake/deliver.js";
 
 const OWN_SOURCE = "pi-kit";
+// pi reports every `-e` extension as source "cli"; the extension's own path disambiguates us from
+// a foreign cli extension that also registers a `todo` tool.
+const OWN_PATH = (() => {
+  try { return realpathSync(fileURLToPath(import.meta.url)); } catch { return undefined; }
+})();
 const BOARD_CUSTOM_TYPE = "rpiv-todo-state";
 
 function configPath(): string {
@@ -86,6 +95,9 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     jobs = withCoalescedSave(raw, c);
   };
   let degradedNote: string | undefined;
+  const toolMap = new Map<string, ToolDef>();
+  let disposed = false;
+  let unregisterApi: (() => void) | undefined;
   let timer: NodeJS.Timeout | undefined;
   let mergeTimer: NodeJS.Timeout | undefined;
   let lastModelAdvanced = false;
@@ -575,7 +587,50 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     now: () => Date.now(),
   };
 
+  const errResult = (error: string) => ({ isError: true, content: [{ type: "text" as const, text: error }] });
+
+  const ensureStarted = (ctx: ExtensionContext): boolean => {
+    if (disposed) return false;
+    conflict = detectToolConflict(pi.getAllTools(), OWN_SOURCE, OWN_PATH);
+    activeCtx = ctx;
+    if (conflict) {
+      unregisterApi?.();
+      unregisterApi = undefined;
+      return false;
+    }
+    initSession(ctx);
+    registerTools(getGuidance());
+    wire();
+    return true;
+  };
+
+  /** Single execution gateway: pi's tool entry and the programmatic API both land here. */
+  const invokeTool = async (
+    name: string,
+    params: Record<string, unknown>,
+    ctx?: ExtensionContext,
+  ): Promise<unknown> => {
+    if (disposed) return errResult("vigil-todo handle is disposed (session shut down or reloaded); re-fetch via getVigilTodoApi()");
+    const effectiveCtx = ctx ?? activeCtx;
+    if (!effectiveCtx) return errResult("vigil-todo session not started; pass ctx from a pi event or wait for session_start");
+    if (!ensureStarted(effectiveCtx)) return errResult("vigil-todo is disabled due to todo tool conflict");
+    if (conflict) return errResult("vigil-todo is disabled due to todo tool conflict");
+    const pre = preflight({ toolName: name, input: params }, boards.get(sid), ruleCtx());
+    if (pre?.block) return errResult(pre.reason);
+    const def = toolMap.get(name);
+    if (!def) return errResult(`tool ${name} not registered`);
+    try {
+      return await def.execute(params);
+    } finally {
+      persistIfChanged();
+      refreshOverlay();
+      refreshTimer();
+      saves.flush();
+    }
+  };
+
   const registerToolDef = (def: ToolDef): void => {
+    toolMap.set(def.name, def);
     pi.registerTool({
       name: def.name,
       label: def.label,
@@ -585,17 +640,8 @@ export default function vigilTodo(pi: ExtensionAPI): void {
       parameters: def.parameters,
       prepareArguments: def.prepareArguments as ((args: unknown) => never) | undefined,
       execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
-        activeCtx = ctx;
         toolCtx = ctx;
-        initSession(ctx);
-        try {
-          return await def.execute(params as unknown as Record<string, unknown>) as never;
-        } finally {
-          persistIfChanged();
-          refreshOverlay();
-          refreshTimer();
-          saves.flush();
-        }
+        return await invokeTool(def.name, params as unknown as Record<string, unknown>, ctx) as never;
       },
     } as ToolDefinition);
   };
@@ -624,6 +670,58 @@ export default function vigilTodo(pi: ExtensionAPI): void {
 
   if (!conflict) {
     registerTools(DEFAULT_GUIDANCE);
+
+    const firstError = (r: unknown, fallback: string): string => {
+      const res = r as { isError?: boolean; content?: Array<{ text?: string }> };
+      return res?.isError ? (res.content?.[0]?.text ?? fallback) : "";
+    };
+    const api: VigilTodoApi = {
+      version: 1,
+      isActive: () => !disposed && !conflict,
+      async createTask(input: CreateTaskInput, ctx?: ExtensionContext): Promise<ApiResult<{ taskId: number; task: never }>> {
+        const r = await invokeTool("todo", { action: "create", ...input }, ctx);
+        const err = firstError(r, "create failed");
+        if (err) return { ok: false, error: err };
+        const tasks = ((r as { details?: { tasks?: Task[] } })?.details?.tasks ?? []);
+        const task = tasks[tasks.length - 1];              // create appends; read the tool result, never a stale snapshot
+        if (!task) return { ok: false, error: "task not found in the create result" };
+        return { ok: true, data: { taskId: task.id, task: task as never } };
+      },
+      async startJob(input: StartJobInput, ctx?: ExtensionContext): Promise<ApiResult<{ jobId: string; taskId: number }>> {
+        const r = await invokeTool("bg_run", { command: input.command, task_id: input.taskId, label: input.label }, ctx);
+        const err = firstError(r, "bg_run failed");
+        if (err) return { ok: false, error: err };
+        // Read the result (never a pre-call snapshot): the bound task carries the new job id.
+        const tasks = ((r as { details?: { tasks?: Task[] } })?.details?.tasks ?? []);
+        const task = input.taskId !== undefined
+          ? tasks.find((t) => t.id === input.taskId)
+          : tasks.find((t) => (t.jobs?.length ?? 0) > 0 && t.status === "in_progress");
+        const jobId = task?.jobs?.[task.jobs.length - 1];
+        if (!task || !jobId) return { ok: false, error: "job not found in the bg_run result" };
+        return { ok: true, data: { jobId, taskId: task.id } };
+      },
+      async list(opts, ctx) {
+        const r = await invokeTool("todo", { action: "list", includeDeleted: opts?.includeDeleted }, ctx);
+        const err = firstError(r, "");
+        if (err) return { ok: false, error: err };
+        if (!sid) return { ok: false, error: "vigil-todo session not started; pass ctx from a pi event or wait for session_start" };
+        const tasks = boards.get(sid).tasks.filter((t) =>
+          (opts?.includeDeleted || t.status !== "deleted") && (!opts?.status || t.status === opts.status));
+        return { ok: true, data: { tasks, jobs: jobs.all() } };
+      },
+      async killJob(jobId: string, ctx?: ExtensionContext): Promise<ApiResult<{ rootId: string; jobs: string[] }>> {
+        const r = await invokeTool("bg_kill", { job_id: jobId }, ctx);
+        const err = firstError(r, "bg_kill failed");
+        if (err) return { ok: false, error: err };
+        const d = (r as { details?: { rootId?: string; jobs?: string[] } })?.details;
+        if (!d?.rootId) return { ok: false, error: "bg_kill returned no chain details" };
+        return { ok: true, data: { rootId: d.rootId, jobs: d.jobs ?? [] } };
+      },
+      todo(params: Record<string, unknown>, ctx?: ExtensionContext): Promise<unknown> {
+        return invokeTool("todo", params, ctx);
+      },
+    };
+    unregisterApi = registerApi("vigil-todo", api);
 
     const panelHint = "halt stop · resume continue · clear purge · doctor self-check · /todos all · /bg jobs";
     const panelHandler = commandHandler((arg, ctx) => {
@@ -948,16 +1046,18 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     });
   };
 
+  // Independent of wire()/session bookkeeping: any shutdown or /reload invalidates the handle.
+  pi.on("session_shutdown", () => {
+    disposed = true;
+    unregisterApi?.();
+    unregisterApi = undefined;
+  });
+
   pi.on("session_start", (_event, ctx) => {
-    conflict = detectToolConflict(pi.getAllTools(), OWN_SOURCE);
-    activeCtx = ctx;
-    if (conflict) {
+    if (!ensureStarted(ctx)) {
       notify("vigil-todo: the todo tool is provided by another extension (old package not uninstalled); this extension registers no event handlers", "error");
       return;
     }
-    initSession(ctx);
-    registerTools(getGuidance());           // config-overridden guidance (re-register only if it differs from the load-time default)
-    wire();
     registerCollapseShortcut();
     registerHaltShortcut();
     refreshOverlay();

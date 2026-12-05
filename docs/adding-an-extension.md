@@ -19,7 +19,7 @@ This repository is a collection: one install, N independent pi extensions. Each 
 
 - `vigil-todo` lives under `src/vigil-todo/{board,jobs,bind,wake,ui,tool,lib}`.
 - **New extensions use `src/<name>/`** and must not add modules to the repository root or to another extension's namespace.
-- **Do not create `src/shared/` yet.** With only one consumer, a shared layer is speculative generality. Extract shared modules (atomic writes, tail reads, sanitization, and so on) only when a second real extension needs them and both call sites exist.
+- **`src/shared/` is for two or more consumers only.** `shared/bg/` (job store/monitor) and `shared/api/` (programmatic handle registry) exist because `vigil-todo` and `relay-bg` both use them. Do not add a module there for a single caller; see `AGENTS.md` §1.
 
 ## Test layout
 
@@ -37,7 +37,7 @@ This repository is a collection: one install, N independent pi extensions. Each 
 
 ## Tool conflict self-check
 
-Before registering tools, call `pi.getAllTools()` and verify that no other extension already provides a tool with the same name. `vigil-todo` registers nothing when it detects an old package occupying `todo`; copy that pattern. Tool registration is first-registrant-wins and silent, so a missing check produces a half-working install.
+Before registering tools, call `pi.getAllTools()` and verify that no other extension already provides a tool with the same name. `vigil-todo` registers nothing when it detects an old package occupying `todo`; copy that pattern. Registration is first-registrant-wins; the pi CLI refuses to start on a conflict, but the SDK path is silent, so the self-check is still required. When `sourceInfo.source === "cli"`, compare `sourceInfo.path` too — every `-e` extension reports `"cli"`. See `AGENTS.md` §3.
 
 ## Commit workflow
 

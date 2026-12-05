@@ -114,3 +114,21 @@ it("watching an already-exited child emits on the next microtask and returns a n
   stop();
   mon.clearAll();
 });
+
+it("a registered job without a handler still emits (optional-call branch)", async () => {
+  const mon = createMonitor();
+  const job = base();
+  mon.watch(job, undefined as never);
+  mon.__emitForTest(job.id, 0);
+  expect(mon.pending()).toBe(0);
+});
+
+it("watching a recovered job without a child registers a no-op stop (single-timer mode)", () => {
+  const mon = createMonitor();
+  const job = base({ id: "bg_recovered" });
+  const stop = mon.watch(job, () => {});
+  expect(mon.pending()).toBe(1);
+  stop();
+  mon.clearAll();
+  expect(mon.pending()).toBe(0);
+});

@@ -1930,3 +1930,37 @@ whole-row truncation. The same rule protects the merged
 | C9 | Halted board | `clear` with `ids` + `force:true` is frozen at the tool entry; nothing removed or killed |
 | C10 | Existing scope/`/vt clear` | `settled`/`completed`/`deleted`/`all` semantics and the `/vt clear` command unchanged |
 | C11 | Performance and gates | O(T+J+K) path, docs and spec-coverage updated, `npm run verify` green |
+
+---
+
+## 30. Programmatic API for orchestrators
+
+### 30.1 Motivation
+
+An orchestrator extension could not drive vigil-todo: tools are LLM-facing only, so there was no way to create a task and start a monitored job from `session_start`, and no wake could be wired to an external pipeline.
+
+### 30.2 Design
+
+| # | Rule |
+|---|---|
+| 1 | `src/shared/api/registry.ts`: process-wide handles on `globalThis[Symbol.for("pi-kit.<ext>.api")]`, because pi loads each extension in its own module graph. `registerApi` returns a token-checked unregister that can never delete a newer handle after `/reload`. |
+| 2 | `src/vigil-todo/api.ts`: minimal `VigilTodoApi` (`version`, `isActive`, `createTask`, `startJob`, `list`, `killJob`, `todo`) plus the `ApiResult<T>` shape and `getVigilTodoApi()`. |
+| 3 | `extensions/vigil-todo.ts` exposes **one execution gateway** (`invokeTool`) shared by pi's tool entry and the API: disposed/conflict/session guards, the same `preflight` (halted, WIP, structure), then the real `ToolDef.execute`, then persist/overlay/timer/flush. No path calls the reducer or deps directly. |
+| 4 | The handle is registered inside the extension factory (so an orchestrator loaded earlier can still fetch it in its own `session_start`) and `ensureStarted(ctx)` is idempotent: the first API call with a ctx performs `detectToolConflict` + `initSession` + `registerTools`. |
+| 5 | `session_shutdown` (any shutdown or `/reload`) sets `disposed` and unregisters the handle; old handles return explicit errors instead of acting on the new session. A todo-tool conflict unregisters the handle and every call is refused. |
+| 6 | Wakes stay on the existing channel: `startJob` goes through `bg_run`, so completion reuses autofill/finalize/deliver (`WAKE_CUSTOM_TYPE` steer messages). No new callbacks, timers, config keys, or pi changes. |
+
+### 30.3 Acceptance cases
+
+| # | Case | Expectation |
+|---|---|---|
+| P1 | `createTask` + `startJob` from `session_start`, both extension load orders | `{ ok: true }` with exact `taskId`/`jobId`; the job starts |
+| P2 | Monitored job closes the loop | Task auto-completes with real evidence and a real `WAKE_CUSTOM_TYPE` steer wake is sent |
+| P3 | `halted` | Writes are refused, `list` still works |
+| P4 | Discipline | WIP=1, read-only fields and the completion gate cannot be bypassed |
+| P5 | Shutdown / `/reload` | Old handle `isActive() === false`, every call returns an error and does not touch the new instance |
+| P6 | Token-checked unregister | A stale unregister leaves the newer handle in place |
+| P7 | No `session_start` and no ctx | Calls fail with an explicit "session not started" error; no empty board is created |
+| P8 | `list` / `killJob` / `todo` | Read snapshot, chain cancellation, park/update all match the tool layer |
+| P9 | Foreign `todo` tool | The handle is unregistered and calls are refused |
+| P10 | Naming and gates | `apiKey` follows `pi-kit.<ext>.api`; architecture guards and `npm run verify` pass |

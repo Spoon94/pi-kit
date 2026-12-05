@@ -15,11 +15,20 @@ import { sanitizeMultiline } from "../lib/sanitize.js";
 import type { TSchema } from "typebox";
 
 export function detectToolConflict(
-  allTools: { name: string; sourceInfo?: { source?: string } }[], ownSource: string,
+  allTools: { name: string; sourceInfo?: { source?: string; path?: string } }[],
+  ownSource: string,
+  ownPath?: string,
 ): boolean {
   const t = allTools.find((x) => x.name === "todo");
   if (!t) return false;
-  return !(t.sourceInfo?.source ?? "").includes(ownSource);
+  const src = t.sourceInfo?.source ?? "";
+  if (src.includes(ownSource)) return false;                 // npm package of this extension
+  if (src !== "cli") return true;                            // some other package owns the todo tool
+  // pi reports every -e extension as "cli"; only our own file (or the known entry name) is ours.
+  const path = t.sourceInfo?.path ?? "";
+  if (!path) return false;
+  if (ownPath !== undefined) return !(path === ownPath || path.endsWith("vigil-todo.ts"));
+  return !path.endsWith("vigil-todo.ts");
 }
 
 /** L1: best-effort friendly hint; skips nested calls and non-todo tools. */

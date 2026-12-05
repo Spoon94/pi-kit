@@ -19,6 +19,12 @@ it("Conflict detected when the old package occupies the tool (F13)", () => {
   expect(detectToolConflict([{ name: "todo", sourceInfo: { source: "npm:@juicesharp/rpiv-todo" } }], "npm:pi-kit")).toBe(true);
   expect(detectToolConflict([{ name: "todo", sourceInfo: { source: "npm:pi-kit" } }], "npm:pi-kit")).toBe(false);
   expect(detectToolConflict([], "npm:pi-kit")).toBe(false);
+  expect(detectToolConflict([{ name: "todo", sourceInfo: { source: "cli" } }], "pi-kit")).toBe(false);
+  // M3: -e extensions all report source "cli"; only our own path (or entry name) is ours.
+  expect(detectToolConflict([{ name: "todo", sourceInfo: { source: "cli", path: "/opt/pi-kit/extensions/vigil-todo.ts" } }], "pi-kit", "/opt/pi-kit/extensions/vigil-todo.ts")).toBe(false);
+  expect(detectToolConflict([{ name: "todo", sourceInfo: { source: "cli", path: "/tmp/foreign-todo-ext.ts" } }], "pi-kit", "/opt/pi-kit/extensions/vigil-todo.ts")).toBe(true);
+  expect(detectToolConflict([{ name: "todo", sourceInfo: { source: "cli", path: "/tmp/foreign-todo.ts" } }], "pi-kit")).toBe(true);
+  expect(detectToolConflict([{ name: "todo", sourceInfo: { source: "cli", path: "/x/extensions/vigil-todo.ts" } }], "pi-kit")).toBe(false);
   expect(detectToolConflict([{ name: "todo" }], "npm:pi-kit")).toBe(true);
 });
 

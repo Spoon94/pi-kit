@@ -8,7 +8,7 @@ A pi extension collection: one repository, one install, N extensions.
 
 | Extension | What it does | Docs |
 |---|---|---|
-| `vigil-todo` | Task board plus background jobs: evidence-based completion, retries/backoff, wake delivery, a one-key halt, and proactive first-run onboarding. The panel keeps running tasks visible first, folds parked tasks to fit, and animates the running row. | [docs/vigil-todo/README.md](docs/vigil-todo/README.md) |
+| `vigil-todo` | Task board plus background jobs: evidence-based completion, retries/backoff, wake delivery, a one-key halt, and proactive first-run onboarding. The panel keeps running tasks visible first, folds parked tasks to fit, animates the running row, auto-clears stale completed tasks after 7 days, and lets aborted tasks be deleted once their jobs have terminated. | [docs/vigil-todo/README.md](docs/vigil-todo/README.md) |
 | `relay-bg` | Auto-backgrounds `bash` calls whose `timeout` exceeds a threshold, injects a safe default when it is missing, and wakes the model with the log tail when the job finishes. | [docs/relay-bg.md](docs/relay-bg.md) |
 
 Sub-agent dispatch guidance for `vigil-todo` lives at [docs/vigil-todo/dispatching-agents.md](docs/vigil-todo/dispatching-agents.md).

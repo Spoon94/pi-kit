@@ -8,7 +8,7 @@
 
 | 扩展 | 它做什么 | 文档 |
 |---|---|---|
-| `vigil-todo` | 任务板加后台作业：基于证据的完成判定、重试/退避、唤醒投递、一键 halt，以及主动的首次运行引导。面板让正在跑的任务优先可见、按需折叠暂停任务，并为运行中的行加上转圈动画。 | [docs/vigil-todo/README.md](docs/vigil-todo/README.md) |
+| `vigil-todo` | 任务板加后台作业：基于证据的完成判定、重试/退避、唤醒投递、一键 halt，以及主动的首次运行引导。面板让正在跑的任务优先可见、按需折叠暂停任务，并为运行中的行加上转圈动画；已完成的过时任务 7 天后自动清理，作业已终止的取消任务可以直接删除。 | [docs/vigil-todo/README.md](docs/vigil-todo/README.md) |
 
 `vigil-todo` 的子 agent 派发指引见 [docs/vigil-todo/dispatching-agents.md](docs/vigil-todo/dispatching-agents.md)。
 

@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.1] - 2026-12-05
+
+### Changed
+
+- **Stale tasks are cleaned up automatically.** `taskRetentionMs` now defaults to **7 days** (was `0` = off).
+  `completed`/`deleted` tasks older than this are cleared once per turn (`before_agent_start`), guarded by
+  `halted`; only persists when something was actually cleared. `parked`/`pending`/`in_progress` are never
+  auto-removed. Set `taskRetentionMs: 0` to opt out.
+
+### Fixed
+
+- **Aborted or cancelled tasks can now be deleted.** `todo delete` used to reject any task with jobs or
+  evidence (`has jobs/evidence; use status:"parked" instead of deleting`), even after its job had failed or
+  been killed. Deletion is now blocked **only** while a task has jobs that are running, in backoff, or pending
+  re-verify (judged from the job sidecar, the authority). The rejection names the next step
+  (`bg_kill`, `park`, or `/vt clear settled`), and deleting a task purges its finished job chains so they
+  never wake anyone later.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

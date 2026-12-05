@@ -33,6 +33,8 @@ Modes (`onboardingPrompt`): `live` (default) = base sentence + first-run message
 | `bg_list` | List job status and exit codes |
 | `bg_kill` | Cancel an entire retry chain (accepts rootId or any id in the chain) |
 
+A task can be deleted once its jobs are **terminal** (`completed` / `failed` / `killed`). Only jobs that are `running`, in backoff, or pending re-verify block deletion; the rejection names the next step (`bg_kill`, `park`, or `/vt clear settled`). Deleting a task also purges its finished job chains so they never wake anyone later.
+
 `todo` adds only `verify` to its action enum; all other intents use `update` + fields:
 
 ```
@@ -86,7 +88,7 @@ Priority: `~/.config/pi-kit/config.json` → `pi.getSettings().vigilTodo` → `p
 | `maxTurns` | 50 |
 | `maxConcurrentJobs` | 10 |
 | `completedTtlMs` | 7 days (plus a hard cap of 2000 terminal records to keep the sidecar bounded) |
-| `taskRetentionMs` | 0 (automatic cleanup off) |
+| `taskRetentionMs` | 7 days (auto-clears `completed`/`deleted` tasks older than this on each turn; `0` disables) |
 | `tailLines` / `maxTailBytes` | 20 / 8192 |
 | `maxWidgetLines` | 9 (matches pi's 10-row widget cap) |
 | `wakeMergeMs` | 250 |

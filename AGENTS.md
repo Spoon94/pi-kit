@@ -55,7 +55,7 @@ The enduring rules distilled from the vigil-todo design (R1–R21; R8/R13/R17 re
   - **PATCH (`0.0.x`)**: bug fixes, performance work, default tuning (e.g. `taskRetentionMs` 0 → 7d), docs/tests.
 - **CHANGELOG**: Keep a Changelog format (`## [x.y.z] - YYYY-MM-DD` or `Unreleased`) with `Added` / `Changed` / `Fixed` / `Notes`, covering **every PR merged since the previous version**.
 - **Bump timing**: bump `package.json` and `package-lock.json` together on the release commit; replace `Unreleased` with `YYYY-MM-DD` right before merge/tag.
-- **Pre-`npm publish` check**: `npm run verify` green, `package.json` === `package-lock.json` === dated top `CHANGELOG.md` entry, `npm pack --dry-run` verified (no `docs/**/design`, no `node_modules`, no scratch files), clean `git status`, real `pi -ne -e ./extensions/vigil-todo.ts` smoke pass.
+- **Pre-`npm publish` check**: `npm run release:check` (`scripts/release-check.mjs`, git-aware and therefore outside vitest): on `main`, clean tree, `package.json` / `package-lock.json` / top `CHANGELOG.md` agree and are dated, version is **newer than the last `v*` tag**, a new extension or programmatic API forces at least a MINOR bump, every PR merged since that tag is cited in the current changelog section, and `npm pack --dry-run` leaks nothing (no `docs/**/design`, `node_modules`, probes). Then a real `pi -ne -e ./extensions/vigil-todo.ts` smoke pass. Tag the released commit `vX.Y.Z` so the next check has a baseline.
 
 ## 5. Documentation rules
 

@@ -57,11 +57,16 @@ if (!prev) {
   console.log("  · no previous tag — coverage check skipped");
 } else {
   const section = changelog.slice(changelog.indexOf(`## [${pkg.version}]`), changelog.indexOf("## [", changelog.indexOf(`## [${pkg.version}]`) + 1));
-  const merged = [...new Set([...sh(`git log v${prev}..HEAD --oneline`).matchAll(/\(#(\d+)\)/g)].map((m) => `#${m[1]}`))];
+  // Docs/test/chore PRs do not change what users get, so they need no changelog line —
+  // otherwise every "cite the last PR" fix would itself need citing, forever.
+  const NON_RELEASE = /^(docs|test|chore)\b/;
+  const lines = sh(`git log v${prev}..HEAD --oneline`).split("\n").map((l) => l.replace(/^[0-9a-f]+\s/, ""));   // drop the SHA so ^ anchors on the type
+  const merged = [...new Set(lines.filter((l) => !NON_RELEASE.test(l)).map((l) => l.match(/\(#(\d+)\)/)?.[1]).filter(Boolean).map((n) => `#${n}`))];
+  const skipped = lines.filter((l) => NON_RELEASE.test(l) && /\(#\d+\)/.test(l)).length;
   const missing = merged.filter((pr) => !section.includes(pr));
   check(missing.length === 0, merged.length
-    ? `${merged.length} merged PR(s) since v${prev} are all cited in [${pkg.version}]${missing.length ? ` — missing ${missing.join(" ")}` : ""}`
-    : "no merged PRs since the previous tag");
+    ? `${merged.length} release-affecting merged PR(s) since v${prev} are all cited in [${pkg.version}]${missing.length ? ` — missing ${missing.join(" ")}` : ""}${skipped ? ` (${skipped} docs/chore PR(s) exempt)` : ""}`
+    : "no release-affecting merged PRs since the previous tag");
 }
 
 // 5. Tarball hygiene

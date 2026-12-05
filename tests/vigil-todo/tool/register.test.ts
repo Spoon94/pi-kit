@@ -455,3 +455,30 @@ it("bg_list reports an empty store explicitly", async () => {
   const r = await createBgListTool(toolDeps(emptyBoard())).execute({});
   expect(r.content[0].text).toBe("No background jobs");
 });
+
+it("A3 deleting through the tool purges the task's finished chain", async () => {
+  const jobs = createJobStore(mkdtempSync(join(tmpdir(), "vigil-reg-")));
+  jobs.put({
+    id: "bg_fin", rootId: "bg_fin", label: "l", command: "true", logPath: "/tmp/x", cwd: "/tmp",
+    pid: 1, status: "completed", exitCode: 0, exitCodeKnown: true, startedAt: 1, endedAt: 2,
+    fpVerdict: "fresh", interferers: [], attempt: 1, taskId: 1, sessionId: "S",
+    evidenceApplied: true, finalized: true, notifyState: "acked",
+  } as never);
+  const b = emptyBoard();
+  b.tasks = [{ id: 1, subject: "done", status: "completed", jobs: ["bg_fin"] }];
+  b.nextId = 2;
+  const r = await createTodoTool(toolDeps(b, { jobs })).execute({ action: "delete", id: 1 });
+  expect(r.isError).toBeFalsy();
+  expect(jobs.get("bg_fin")?.purged).toBe(true);
+
+  // the update(status:"deleted") side door purges as well
+  const jobs2 = createJobStore(mkdtempSync(join(tmpdir(), "vigil-reg-")));
+  const fin = jobs.get("bg_fin") as unknown as Record<string, unknown>;
+  jobs2.put({ ...fin, purged: false } as never);
+  const b2 = emptyBoard();
+  b2.tasks = [{ id: 1, subject: "done", status: "completed", jobs: ["bg_fin"] }];
+  b2.nextId = 2;
+  const r2 = await createTodoTool(toolDeps(b2, { jobs: jobs2 })).execute({ action: "update", id: 1, status: "deleted" });
+  expect(r2.isError).toBeFalsy();
+  expect(jobs2.get("bg_fin")?.purged).toBe(true);
+});

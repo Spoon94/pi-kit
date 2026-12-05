@@ -42,6 +42,11 @@ export function checkStructure(state: BoardState, task: Task, p: UpdateParams, c
     }
   }
 
+  if (p.status === "deleted") {
+    const blocked = checkDeletable(task, ctx.facts);
+    if (blocked) return blocked;
+  }
+
   // R4 dependencies (R21 cycle detection in reducer/graph.ts: merge proposed edges, then DFS; back-edge rejects)
   if (p.status === "in_progress" || p.status === "completed") {
     for (const dep of task.blockedBy ?? []) {
@@ -51,6 +56,15 @@ export function checkStructure(state: BoardState, task: Task, p: UpdateParams, c
         return `#${task.id} is blocked by #${d.id} (${d.status}) → todo({action:"update", id:${task.id}, removeBlockedBy:[${d.id}]})`;
       }
     }
+  }
+  return undefined;
+}
+
+/** Single deletion guard shared by action:"delete" and update(status:"deleted"). */
+export function checkDeletable(task: Task, facts: JobFacts): string | undefined {
+  if (facts.hasRunning(task.id) || facts.hasBackoff(task.id)) {
+    return `#${task.id} has active (running/backoff) jobs → bg_kill({job_id:"…"}) or `
+      + `todo({action:"update", id:${task.id}, status:"parked", reason:"…"}) first, then delete (or /vt clear settled)`;
   }
   return undefined;
 }

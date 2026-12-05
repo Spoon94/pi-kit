@@ -8,7 +8,7 @@ import type {
 import { autofillJob, type AutofillDeps } from "../src/vigil-todo/bind/autofill.js";
 import { finalizeAndProject } from "../src/vigil-todo/bind/finalize.js";
 import { halt, isHalted, reapHaltedLeftovers, resume, type HaltDeps } from "../src/vigil-todo/bind/halt.js";
-import { catchUpScan, sweepAll, type SweepDeps } from "../src/vigil-todo/bind/sweep.js";
+import { applyRetention, catchUpScan, sweepAll, type SweepDeps } from "../src/vigil-todo/bind/sweep.js";
 import { replayBranch } from "../src/vigil-todo/board/replay.js";
 import { applyCleanup, markPurged, planCleanup, retentionCandidates, type ClearScope } from "../src/vigil-todo/board/cleanup.js";
 import { selectNext } from "../src/vigil-todo/board/selectors.js";
@@ -125,6 +125,8 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     setWidget: (key) => { if (!key) activeCtx?.ui.setWidget(WIDGET_KEY, undefined); },
   });
 
+  const sweepNotify = (message: string): void => notify(message);
+  const idleNow = (): boolean => activeCtx?.isIdle() ?? false;
   const notify = (message: string, level: "info" | "warning" | "error" = "warning"): void => {
     if (activeCtx?.hasUI) activeCtx.ui.notify(sanitizeMultiline(message), level);
   };
@@ -380,7 +382,7 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     const cfg = getCfg();
     const d: SweepDeps = {
       boards, jobs, cfg, now: Date.now(), sessionId: sid, respawn: spawnChain,
-      notify: (n) => notify(n), isIdle: () => activeCtx?.isIdle() ?? false,
+      notify: sweepNotify, isIdle: idleNow,
     };
     sweepAll(d);
     finalizeTerminated();
@@ -836,6 +838,16 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     // pi 1.5.2 exposes systemPromptOptions only here, so the base sentence also covers the first run.
     pi.on("before_agent_start", (event, ctx) => {
       initSession(ctx);
+      // Long-idle sessions have no tick timer: clear expired terminal tasks once per new turn (§29).
+      if (!isHalted(boards.get(sid))) {
+        batch(() => {
+          const retained = applyRetention({
+            boards, jobs, cfg: getCfg(), now: Date.now(), sessionId: sid, respawn: spawnChain,
+            notify: sweepNotify, isIdle: idleNow,
+          });
+          if (retained > 0) { persistIfChanged(); refreshOverlay(); }
+        });
+      }
       const mode = getCfg().onboardingPrompt;
       if (mode === "off") return;                     // off adds nothing and leaves other content alone
       const injection = onboardingPrompt(boards.get(sid), getGuidance(), mode);

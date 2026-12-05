@@ -19,6 +19,7 @@ it("Conflict detected when the old package occupies the tool (F13)", () => {
   expect(detectToolConflict([{ name: "todo", sourceInfo: { source: "npm:@juicesharp/rpiv-todo" } }], "npm:pi-kit")).toBe(true);
   expect(detectToolConflict([{ name: "todo", sourceInfo: { source: "npm:pi-kit" } }], "npm:pi-kit")).toBe(false);
   expect(detectToolConflict([], "npm:pi-kit")).toBe(false);
+  expect(detectToolConflict([{ name: "todo", sourceInfo: { source: "cli" } }], "pi-kit")).toBe(false);
   expect(detectToolConflict([{ name: "todo" }], "npm:pi-kit")).toBe(true);
 });
 

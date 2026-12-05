@@ -117,3 +117,17 @@ When wrapping “dispatch + wait for report” in `bg_run`, write it as an idemp
 ## Development
 
 Repository-level development commands and conventions are in the collection [README](../../README.md).
+
+## Programmatic API
+
+Other extensions can drive vigil-todo without going through the LLM by fetching the process-wide handle:
+
+```ts
+const vt = (globalThis as Record<symbol, unknown>)[Symbol.for("pi-kit.vigil-todo.api")] as VigilTodoApi | undefined;
+if (vt?.isActive()) {
+  const t = await vt.createTask({ subject: "watch worker" }, ctx);
+  if (t.ok) await vt.startJob({ taskId: t.data.taskId, command: "until [ -s /tmp/report ]; do sleep 1; done" }, ctx);
+}
+```
+
+`createTask` / `startJob` / `list` / `killJob` / `todo(params)` all run through the same execution gateway as the LLM tools: `halted`, WIP=1, capacity admission, atomic spawn+bind, evidence rules and `markPurged` apply unchanged. Completion still surfaces as the normal wake (`WAKE_CUSTOM_TYPE` steer message); no callbacks or timers are added. The handle is registered in the extension factory, so an orchestrator loaded before vigil-todo can fetch it inside its own `session_start`. After `session_shutdown` or `/reload` the old handle is disposed (`isActive() === false`, calls return an explicit error). Cross-process scripts cannot reach `globalThis`; use the polling pattern in `dispatching-agents.md` instead.

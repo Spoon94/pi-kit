@@ -19,7 +19,10 @@ export function detectToolConflict(
 ): boolean {
   const t = allTools.find((x) => x.name === "todo");
   if (!t) return false;
-  return !(t.sourceInfo?.source ?? "").includes(ownSource);
+  const src = t.sourceInfo?.source ?? "";
+  // "cli" is how pi reports extension tools loaded with -e (including this one); npm packages carry
+  // their package name, so an old rpiv-todo install is still detected.
+  return !(src.includes(ownSource) || src === "cli");
 }
 
 /** L1: best-effort friendly hint; skips nested calls and non-todo tools. */

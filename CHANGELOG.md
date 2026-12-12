@@ -1,10 +1,10 @@
 # Changelog
 
-## [0.5.0] - Unreleased
+## [0.5.0] - 2026-12-07
 
 ### Changed
 
-- **`relay-bg` now takes over at runtime instead of pre-judging.** It replaces pi's `bash` tool through
+- **`relay-bg` now takes over at runtime instead of pre-judging** (#31). It replaces pi's `bash` tool through
   `createBashToolDefinition` and keeps a single spawned process: a command that is still running at
   `relayBg.thresholdSeconds` (default 120) is moved to the background **with the same pid**, so
   non-idempotent commands are never restarted. Fast commands are no longer backgrounded just because the
@@ -17,6 +17,8 @@
 
 - `relayBg.defaultTimeoutSeconds` is no longer used (still parsed, so existing configs keep working): the
   threshold already bounds the synchronous wait, and an injected hard kill would collide with the takeover.
+
+- **Test suite no longer writes into the real `/tmp/bg-run`** (#31): under vitest the job store goes to a per-process temp directory (`PI_KIT_RUN_DIR` overrides). The suite used to leak one directory per temporary cwd — 9,766 had accumulated.
 
 ## [0.4.0] - 2026-12-06
 

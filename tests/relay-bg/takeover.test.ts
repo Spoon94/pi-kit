@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -42,6 +42,20 @@ const mkOps = (over: Partial<Parameters<typeof createRelayBashOperations>[0]> & 
   return { ops, taken, waitExit, setShuttingDown: (v: boolean) => { shuttingDown = v; } };
 };
 
+it("R12c output stays byte-exact across two 64 KiB spill boundaries and the takeover", async () => {
+  const d = dir();
+  const { ops, waitExit } = mkOps({ threshold: 400 });
+  // HEAD -> 70000 x A -> MID1 -> 70000 x B -> MID2 -> (sleep past the threshold) -> TAIL
+  const command = `printf 'HEAD\\n'; head -c 70000 /dev/zero | tr '\\0' 'A'; printf '\\nMID1\\n'; `
+    + `head -c 70000 /dev/zero | tr '\\0' 'B'; printf '\\nMID2\\n'; sleep 0.7; printf 'TAIL\\n'`;
+  const err = await ops.exec(command, d, { onData: () => {} }).then(() => undefined, (e) => e);
+  const job = (err as RelayBackgroundedError).job;
+  await waitExit(job);
+  const log = readFileSync(job.logPath, "utf8");
+  // Any reordering (new chunk before the replay, or post-spill bytes re-buffered) breaks equality.
+  expect(log).toBe(`HEAD\n${"A".repeat(70000)}\nMID1\n${"B".repeat(70000)}\nMID2\nTAIL\n`);
+});
+
 it("R1b a fast command creates no log file and returns its exit code", async () => {
   const d = dir();
   const { ops, taken } = mkOps();
@@ -50,7 +64,7 @@ it("R1b a fast command creates no log file and returns its exit code", async () 
   expect(r.exitCode).toBe(0);
   expect(out).toContain("hello");
   expect(taken).toHaveLength(0);
-  expect(existsSync(join(d, "x.log"))).toBe(false);
+  expect(readdirSync(d).filter((f) => f.endsWith(".log"))).toEqual([]);
   expect(ops.inFlightCount()).toBe(0);
 });
 
@@ -154,15 +168,28 @@ it("R-clean legacy stdin transport wiring is a no-op on argv shells", () => {
   expect(fake.listener).toBe(true);
 });
 
+const pidOf = async (execPromise: Promise<unknown>, out: { text: string }): Promise<number> => {
+  const end = Date.now() + 2000;
+  while (Date.now() < end && !/\d+/.test(out.text)) await sleep(20);
+  const pid = Number(out.text.trim().split("\n")[0]);
+  tracked.add(pid);
+  await execPromise;
+  return pid;
+};
+
 it("R11/R11c a failed takeover log open kills the child and rejects instead of leaking", async () => {
   const d = dir();
   const blocker = join(d, "blocker");
   writeFileSync(blocker, "x");
   const { ops, taken } = mkOps({ dirFor: () => join(blocker, "nested") });   // mkdirSync fails: ENOTDIR
-  const err = await ops.exec("sleep 5", d, { onData: () => {} }).then(() => undefined, (e) => e);
+  const out = { text: "" };
+  const p = ops.exec("echo $$; sleep 5", d, { onData: (b) => { out.text += b.toString(); } }).then(() => undefined, (e) => e);
+  const pid = await pidOf(p as Promise<unknown>, out);
+  const err = await p;
   expect(String(err)).toContain("cannot open the takeover log");
   expect(taken).toHaveLength(0);
   await sleep(150);
+  expect(alive(pid)).toBe(false);                           // R-clean-2: the child is really gone
   expect(ops.inFlightCount()).toBe(0);
 });
 
@@ -171,9 +198,13 @@ it("R11d a throw inside takeover bookkeeping kills the child and rejects", async
   const { ops } = mkOps({
     onTakeover: () => { throw new Error("bookkeeping boom"); },
   });
-  const err = await ops.exec("sleep 5", d, { onData: () => {} }).then(() => undefined, (e) => e);
+  const out = { text: "" };
+  const p = ops.exec("echo $$; sleep 5", d, { onData: (b) => { out.text += b.toString(); } }).then(() => undefined, (e) => e);
+  const pid = await pidOf(p as Promise<unknown>, out);
+  const err = await p;
   expect(String(err)).toContain("takeover bookkeeping failed");
   await sleep(150);
+  expect(alive(pid)).toBe(false);
 });
 
 it("a notice without an explicit timeout omits the hard-deadline sentence", async () => {

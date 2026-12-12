@@ -27,9 +27,9 @@ the model declared a generous timeout. A long-running command is moved at 120s i
 |---|---|---|
 | `30` (≤ threshold) | 10s | native sync return |
 | `30` (≤ threshold) | 60s | **pi kills it at 30s** with the standard timeout error (explicit short deadlines are respected) |
-| `300` (≥ threshold) | 13ms | takeover path, sync return, no files |
-| `300` (≥ threshold) | 200s | backgrounded at 120s (same pid), finishes at 200s → wake with log tail |
-| `300` (≥ threshold) | 500s | backgrounded at 120s, hard-killed at 300s → wake `✗ killed` |
+| `300` (> threshold) | 13ms | takeover path, sync return, no files |
+| `300` (> threshold) | 200s | backgrounded at 120s (same pid), finishes at 200s → wake with log tail |
+| `300` (> threshold) | 500s | backgrounded at 120s, hard-killed at 300s → wake `✗ killed` |
 | omitted | 13ms | sync return, no files |
 | omitted | 200s | backgrounded at 120s, runs to completion (or session shutdown) → wake |
 

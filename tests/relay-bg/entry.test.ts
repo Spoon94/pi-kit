@@ -294,3 +294,22 @@ it("a throwing settings source, a throwing wake channel and a second session_sta
   await sleep(50);
   handlers.get("session_shutdown")![0]({ type: "session_shutdown" }, ctx);
 });
+
+it("R5b a backgrounded command that fails wakes with its exit code and persists failed", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "250";
+  const h = harness(cwd);
+  const r: any = await h.bash({ command: "echo about-to-fail; sleep 0.5; exit 3", timeout: 300 });
+  expect(r.details?.backgrounded).toBe(true);
+  tracked.add(r.details.pid);
+  await waitFor(() => h.sent.length > 0, 10_000);
+  const wake = String(h.sent[0].content);
+  expect(wake).toContain("✗ exit 3");
+  expect(wake).not.toContain("✓ exit 0");
+  expect(wake).toContain("about-to-fail");                  // tail still available for a failure
+  const store = createJobStore(runDir(cwd));
+  store.load();
+  expect(store.get(r.details.jobId)?.status).toBe("failed");
+  expect(store.get(r.details.jobId)?.exitCode).toBe(3);
+  await h.shutdown();
+});

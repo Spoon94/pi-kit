@@ -110,15 +110,15 @@ export function createRelayBashOperations(deps: TakeoverDeps): RelayBashOperatio
       const onChunk = (data: Buffer): void => {
         if (handedOff) { writeLog(data); return; }
         onData(data);
-        if (buffered + data.length <= RAM_LIMIT) {
+        // Buffer only while nothing has spilled yet: once a log fd exists every chunk must go
+        // straight to it, and the buffered bytes must be replayed BEFORE the new chunk.
+        if (logFd === undefined && buffered + data.length <= RAM_LIMIT) {
           chunks.push(data);
           buffered += data.length;
           return;
         }
-        writeLog(data);                                   // spill: replay buffered bytes, then stream
-        for (const c of chunks) writeLog(c);
-        chunks = [];
-        buffered = 0;
+        spill();
+        writeLog(data);
       };
       child.stdout?.on("data", onChunk);
       child.stderr?.on("data", onChunk);

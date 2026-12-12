@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, existsSync, readdir
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { createJobStore, projectHash, runDir } from "../../../src/shared/bg/store.js";
+import { BASE_RUN_DIR, createJobStore, projectHash, runDir } from "../../../src/shared/bg/store.js";
 import type { Job } from "../../../src/shared/bg/types.js";
 
 const dir = () => mkdtempSync(join(tmpdir(), "vigil-jobs-"));
@@ -13,10 +13,11 @@ const job = (id: string, o: Partial<Job> = {}): Job => ({
   evidenceApplied: false, notifyState: "pending", ...o,
 });
 
-it("projectHash is stable and runDir lives under /tmp/bg-run", () => {
+it("projectHash is stable and runDir lives under the configured base", () => {
   expect(projectHash("/a/b")).toBe(projectHash("/a/b"));
   expect(projectHash("/a/b")).not.toBe(projectHash("/a/c"));
-  expect(runDir("/a/b")).toBe(`/tmp/bg-run/${projectHash("/a/b")}`);
+  expect(runDir("/a/b")).toBe(`${BASE_RUN_DIR()}/${projectHash("/a/b")}`);   // base follows the environment (tests are isolated)
+  expect(projectHash("/a/b")).toBe(projectHash("/a/b"));
 });
 
 it("put/save/load round trip", () => {
@@ -76,6 +77,16 @@ it("B4 cap does not clear running / backoff / unprojected chains", () => {
   s.put(job("unprojected", { finalized: true, evidenceApplied: false, notifyState: "acked" }));
   expect(s.gc(1e15, 0, 1)).toBe(0);
   expect(s.all()).toHaveLength(3);
+});
+
+it("the production base is /tmp/bg-run when neither override nor vitest is present", () => {
+  const saved = { v: process.env.VITEST, r: process.env.PI_KIT_RUN_DIR };
+  delete process.env.VITEST; delete process.env.PI_KIT_RUN_DIR;
+  try { expect(BASE_RUN_DIR()).toBe("/tmp/bg-run"); }
+  finally {
+    if (saved.v !== undefined) process.env.VITEST = saved.v;
+    if (saved.r !== undefined) process.env.PI_KIT_RUN_DIR = saved.r;
+  }
 });
 
 it("isSafeLogPath allows only paths inside runDir (MINOR #2)", () => {

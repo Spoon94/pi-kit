@@ -1,4 +1,5 @@
-import { mkdirSync, realpathSync, unlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { quarantine, readJsonSafe, writeJsonAtomic } from "./atomic.js";
 import type { Job } from "./types.js";
@@ -14,7 +15,19 @@ const canonicalCwd = (cwd: string): string => {
 
 /** /tmp and /private/tmp (macOS) are the same workspace: canonicalize before hashing so every
  *  caller — both extensions and the tests — lands on one shared directory. */
-export const runDir = (cwd: string): string => join("/tmp/bg-run", projectHash(canonicalCwd(cwd)));
+/** Base for job stores. Default `/tmp/bg-run`; `PI_KIT_RUN_DIR` overrides it so the test suite
+ *  never writes into the real store (it used to leak one directory per temporary cwd). */
+// Read lazily (not at import time) so a test runner can redirect the store before the first
+// job is written. Under vitest (`VITEST=true`, set by every worker) the store goes to a
+// per-process temp dir: the suite used to leak one directory per temporary cwd into the
+// real /tmp/bg-run forever. `PI_KIT_RUN_DIR` wins when set explicitly.
+let testRunDir: string | undefined;
+export const BASE_RUN_DIR = (): string => {
+  if (process.env.PI_KIT_RUN_DIR) return process.env.PI_KIT_RUN_DIR;
+  if (process.env.VITEST) return (testRunDir ??= mkdtempSync(join(tmpdir(), "pi-kit-test-run-")));
+  return "/tmp/bg-run";
+};
+export const runDir = (cwd: string): string => join(BASE_RUN_DIR(), projectHash(canonicalCwd(cwd)));
 
 /** Hard cap on terminal records: a 7-day TTL can still accumulate tens of thousands at high
  *  throughput (see B4); reclaim oldest complete chains first. */

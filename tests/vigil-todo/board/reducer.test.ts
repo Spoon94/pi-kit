@@ -161,3 +161,28 @@ it("addBlockedBy rejects unsafe ids, self, missing, deleted targets and cycles",
   if (cycle.op.kind === "error") expect(cycle.op.message).toContain("cycle");
   expect(applyMutation(base, { action: "update", id: 2, addBlockedBy: [1], removeBlockedBy: [1] }, ctx()).op.kind).toBe("error");
 });
+
+it("create carries description/activeForm/owner/metadata and update can clear them", () => {
+  const s = applyMutation(emptyBoard(), {
+    action: "create",
+    tasks: [{ subject: "rich", description: "d", activeForm: "doing", owner: "me", metadata: { k: 1 } }],
+  }, ctx());
+  const t = s.state.tasks[0];
+  expect([t.description, t.activeForm, t.owner, t.metadata]).toEqual(["d", "doing", "me", { k: 1 }]);
+
+  const cleared = applyMutation(s.state, { action: "update", id: 1, metadata: { k: 2 } }, ctx());
+  expect(cleared.state.tasks[0].metadata).toEqual({ k: 2 });
+  const emptied = applyMutation(cleared.state, { action: "update", id: 1, metadata: { k: null } }, ctx());
+  expect(emptied.state.tasks[0].metadata).toBeUndefined();   // null deletes a key
+});
+
+it("delete reports already-deleted and missing ids; update without an id is refused", () => {
+  const s = applyMutation(emptyBoard(), { action: "create", subject: "a" }, ctx()).state;
+  const del = applyMutation(s, { action: "delete", id: 1 }, ctx());
+  expect(del.op.kind).toBe("delete");
+  const again = applyMutation(del.state, { action: "delete", id: 1 }, ctx());
+  expect(again.op.kind).toBe("error");
+  if (again.op.kind === "error") expect(again.op.message).toContain("already deleted");
+  expect(applyMutation(s, { action: "delete", id: 42 }, ctx()).op.kind).toBe("error");
+  expect(applyMutation(s, { action: "update", status: "parked", reason: "r" }, ctx()).op.kind).toBe("error");
+});

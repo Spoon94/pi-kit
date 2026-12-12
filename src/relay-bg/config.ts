@@ -1,5 +1,6 @@
 export interface RelayConfig {
   enabled: boolean;
+  /** @deprecated Kept for config compatibility; relay-bg no longer injects a timeout. */
   defaultTimeoutSeconds: number;
   thresholdSeconds: number;
 }

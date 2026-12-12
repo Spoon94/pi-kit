@@ -320,3 +320,33 @@ it("M1d an orchestrator calling before session_start gets the new ids, not resto
   await waitFor(() => h.sent.length > 0);
   h.shutdown();
 });
+
+it("API error paths: unknown tool result, missing details and pre-start list", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-api-"));
+  const h = harness(cwd, [snapshot([], 1)]);
+  const vt = getVigilTodoApi()!;
+  // Before start with a ctx: the gateway bootstraps, so list is allowed; without ctx it is refused.
+  const early = await vt.list();
+  expect(early.ok).toBe(false);
+  await h.start();
+  const killMissing = await vt.killJob("bg_absent", h.ctx);
+  expect(killMissing.ok).toBe(false);
+  const started = await vt.startJob({ command: "true", taskId: 999 }, h.ctx);
+  expect(started.ok).toBe(false);
+  expect((started as any).error).toMatch(/not found|no task/i);
+  h.shutdown();
+});
+
+it("a conflict discovered on a later call disposes the handle for good", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-api-"));
+  const h = harness(cwd, [snapshot([], 1)]);
+  await h.start();
+  const vt = getVigilTodoApi()!;
+  h.toolList[0] = { name: "todo", sourceInfo: { source: "npm:foreign" } };
+  const r = await vt.list({}, h.ctx);
+  expect(r.ok).toBe(false);
+  expect(getVigilTodoApi()).toBeUndefined();
+  const again = await vt.createTask({ subject: "x" }, h.ctx);
+  expect(again.ok).toBe(false);
+  h.shutdown();
+});

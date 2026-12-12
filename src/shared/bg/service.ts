@@ -59,7 +59,10 @@ export function flushShared(dir: string): void {
 const dispatch = (e: Entry, job: Job, fallback: Owner): void => {
   e.watching.delete(job.id);
   e.jobOwner.delete(job.id);
-  e.store.put(job);                                  // memory is immediately visible to bg_list
+  // The monitor captured this child at watch time; a kill requested afterwards (bg_kill, a hard
+  // deadline timer) lives only in the stored record. Keep it so owners can report "killed".
+  const prev = e.store.get(job.id);
+  e.store.put(prev?.kill && !job.kill ? { ...job, kill: prev.kill } : job);   // memory is immediately visible to bg_list
   scheduleSave(e);                                   // disk write is coalesced
   const owner = job.owner ?? fallback;
   for (const cb of e.subscribers.get(owner) ?? []) cb(job);

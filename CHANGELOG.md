@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.5.0] - Unreleased
+
+### Changed
+
+- **`relay-bg` now takes over at runtime instead of pre-judging.** It replaces pi's `bash` tool through
+  `createBashToolDefinition` and keeps a single spawned process: a command that is still running at
+  `relayBg.thresholdSeconds` (default 120) is moved to the background **with the same pid**, so
+  non-idempotent commands are never restarted. Fast commands are no longer backgrounded just because the
+  model declared a generous `timeout` (`bash({command:"ls", timeout:300})` returns in milliseconds), and an
+  explicit `timeout` is a hard deadline again (backgrounded jobs are killed when it expires). Shutdown,
+  `/reload`, cwd switch and abort reap sync-phase children, cancel takeover timers, remove spill logs and
+  leave no `running` job records behind.
+
+### Deprecated
+
+- `relayBg.defaultTimeoutSeconds` is no longer used (still parsed, so existing configs keep working): the
+  threshold already bounds the synchronous wait, and an injected hard kill would collide with the takeover.
+
 ## [0.4.0] - 2026-12-06
 
 ### Added

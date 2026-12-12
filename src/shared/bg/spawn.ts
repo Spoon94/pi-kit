@@ -49,12 +49,35 @@ export function readStartStamp(pid: number): string | undefined {
 }
 
 let seq = 0;
-const newId = () => `bg_${Date.now().toString(36)}${(seq++).toString(36)}`;
+export const newJobId = (): string => `bg_${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+export interface JobRecordInput {
+  id: string; command: string; cwd: string; logPath: string; pid: number;
+  startedAt: number; startStamp?: string; label?: string;
+  fpStart?: string; rootId?: string; retryOf?: string; attempt?: number; staleReverifyOf?: string;
+  taskId?: number; sessionId?: string; owner?: Job["owner"];
+}
+
+/** Single Job constructor: spawned jobs and relay-bg takeovers must produce identical records. */
+export function buildJobRecord(i: JobRecordInput): Job {
+  return {
+    id: i.id, label: i.label?.trim() || i.command.trim().slice(0, 50), command: i.command,
+    logPath: i.logPath, cwd: i.cwd, pid: i.pid, status: "running",
+    exitCode: null, exitCodeKnown: false, startedAt: i.startedAt, endedAt: null,
+    startStamp: i.startStamp ?? readStartStamp(i.pid),
+    fpStart: i.fpStart,
+    fpVerdict: "unknown", interferers: [],
+    rootId: i.rootId ?? i.id, retryOf: i.retryOf, attempt: i.attempt ?? 1,
+    staleReverifyOf: i.staleReverifyOf,
+    taskId: i.taskId, sessionId: i.sessionId, owner: i.owner,
+    evidenceApplied: false, notifyState: "pending",
+  };
+}
 
 export function spawnJob(req: SpawnRequest, dir: string, now: number): SpawnResult {
   if (!req.command?.trim()) return { ok: false, error: "Command cannot be empty" };
   mkdirSync(dir, { recursive: true });
-  const id = newId();
+  const id = newJobId();
   const logPath = join(dir, `${id}.log`);
   let fd: number;
   try { fd = openSync(logPath, "w"); } catch (e) { return { ok: false, error: `log file: ${String(e)}` }; }
@@ -65,18 +88,12 @@ export function spawnJob(req: SpawnRequest, dir: string, now: number): SpawnResu
     // Attach the async error immediately: failure paths like invalid cwd must not become unhandled events
     child.once("error", () => { /* monitor or caller owns semantics; this only prevents a crash */ });
     if (child.pid === undefined) return { ok: false, error: "spawn returned no pid" };
-    const job: Job = {
-      id, label: req.label?.trim() || req.command.trim().slice(0, 50), command: req.command,
-      logPath, cwd: req.cwd, pid: child.pid, status: "running",
-      exitCode: null, exitCodeKnown: false, startedAt: req.now ?? now, endedAt: null,
-      startStamp: readStartStamp(child.pid),
-      fpStart: req.fpStart,
-      fpVerdict: "unknown", interferers: [],
-      rootId: req.rootId ?? id, retryOf: req.retryOf, attempt: req.attempt ?? 1,
-      staleReverifyOf: req.staleReverifyOf,
+    const job = buildJobRecord({
+      id, command: req.command, cwd: req.cwd, logPath, pid: child.pid,
+      startedAt: req.now ?? now, label: req.label, fpStart: req.fpStart, rootId: req.rootId,
+      retryOf: req.retryOf, attempt: req.attempt, staleReverifyOf: req.staleReverifyOf,
       taskId: req.taskId, sessionId: req.sessionId, owner: req.owner,
-      evidenceApplied: false, notifyState: "pending",
-    };
+    });
     spawned.set(id, child);
     return { ok: true, job, child };
   } catch (e) { return { ok: false, error: `spawn failed: ${String(e)}` }; }

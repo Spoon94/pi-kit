@@ -1964,3 +1964,42 @@ An orchestrator extension could not drive vigil-todo: tools are LLM-facing only,
 | P8 | `list` / `killJob` / `todo` | Read snapshot, chain cancellation, park/update all match the tool layer |
 | P9 | Foreign `todo` tool | The handle is unregistered and calls are refused |
 | P10 | Naming and gates | `apiKey` follows `pi-kit.<ext>.api`; architecture guards and `npm run verify` pass |
+
+---
+
+## 31. relay-bg: runtime takeover instead of pre-judgement
+
+### 31.1 Problem
+
+`relay-bg` decided from the declared `timeout`: a `timeout` above the threshold was blocked and re-spawned
+as a job, so a 13 ms `ls` with `timeout: 300` was backgrounded, and re-spawning risked double-running
+non-idempotent commands.
+
+### 31.2 Rules
+
+| # | Rule |
+|---|---|
+| 1 | `relay-bg` registers an override of the built-in `bash` tool via pi's `createBashToolDefinition`; spreading the native definition preserves schema, renderers, streaming, truncation and `PI_*` env. |
+| 2 | Routing (`decideBashExecution`): disabled, nested (`parentToolCallId`), or `timeout <= thresholdSeconds` ⇒ pi's native execution; otherwise the takeover path starts the same tool with custom `BashOperations`. |
+| 3 | The command is spawned **once**. Output streams to the tool and is buffered up to 64 KiB in RAM; beyond that (or at takeover) it spills to `<runDir>/<jobId>.log` via `writeSync`, and a fast command deletes its temporary log. |
+| 4 | At `thresholdMs` the **live child** is registered as a job with the same pid (`buildJobRecord`, `owner: "relay-bg"`), the tool returns a normal non-error result with job id, pid, log path and "do not re-run" guidance, and completion wakes the model with the log tail. If an explicit `timeout` was given, one unref'd hard-deadline timer kills the job at that deadline. |
+| 5 | Lifecycle: `signal.abort` during the sync phase kills the process group and creates no job; aborting after takeover does not kill the backgrounded job. `session_shutdown` / `/reload` / cwd switch reap sync-phase children, cancel takeover timers, unlink spill logs, and persist `killed` for owned background jobs — zero `running` zombies. |
+| 6 | `defaultTimeoutSeconds` is deprecated: still parsed, never injected. No new config keys, no new timers at rest (one `setTimeout` only while a command runs, one optional deadline timer). |
+| 7 | `src/shared/bg/` stays pi-agnostic; pi imports live only in `extensions/relay-bg.ts` and `src/relay-bg/takeover.ts`. |
+
+### 31.3 Acceptance cases
+
+| # | Case | Expectation |
+|---|---|---|
+| R1 | `ls` with `timeout: 300` | Synchronous, `exit_code 0`, no job, no log file |
+| R2 | Fast command without `timeout` | Synchronous, nothing injected, no job |
+| R3 | Command running past the threshold | Backgrounded at the threshold with the **same pid** before and after |
+| R4 | Non-idempotent command | Its marker line appears exactly once; log holds pre- and post-takeover output |
+| R5 | Wake after takeover | Steer message with job id, exact exit status and the last log line |
+| R6 | Short explicit `timeout` ≤ threshold | Native path, killed by pi, no job |
+| R7 | Explicit `timeout` > threshold, command slower | Backgrounded at the threshold, hard-killed at the deadline, no live pid, wake `✗ killed` |
+| R8 | `enabled: false` | Fully native, no job even past the threshold |
+| R9 | Nested call | Native even past the threshold |
+| R10 | Abort | During the sync phase: kill + no job. After takeover: job keeps running |
+| R11 | Shutdown / reload / cwd switch | Sync-phase child reaped, timers cleared, spill logs removed, no `running` record; backgrounded job killed and persisted `killed` |
+| R12 | Coexistence & limits | Takeover jobs listed `(unbound)` in `bg_list` without seeding tasks; >64 KiB output spills and is cleaned; cwd switches keep prior-directory wakes |

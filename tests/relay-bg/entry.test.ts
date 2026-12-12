@@ -1,307 +1,209 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import relayBg from "../../extensions/relay-bg.js";
 import vigilTodo from "../../extensions/vigil-todo.js";
+import { killNow } from "../../src/shared/bg/kill.js";
 import { createJobStore, runDir } from "../../src/shared/bg/store.js";
-import { createMonitor } from "../../src/shared/bg/monitor.js";
+import type { Job } from "../../src/shared/bg/types.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const tracked = new Set<number>();
 
-const harness = (cwd: string, settings: unknown = {}) => {
-  const handlers = new Map<string, any>();
-  const sent: any[] = [];
-  const api = {
-    on: (n: string, f: any) => { const l = handlers.get(n) ?? []; l.push(f); handlers.set(n, l); return () => {}; },
-    getSettings: () => settings,
-    sendMessage: (m: any) => { sent.push(m); },
-  } as any;
-  const ctx = { cwd } as any;
-  relayBg(api);
-  handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, ctx);
-  const call = (timeout: number | undefined, tool = "bash", extra: any = {}) => {
-    const input: any = { command: "echo ok", ...(timeout === undefined ? {} : { timeout }) };
-    return handlers.get("tool_call")![0]({ toolName: tool, input, ...extra }, ctx);
-  };
-  const shutdown = () => handlers.get("session_shutdown")![0]({ type: "session_shutdown" });
-  return { call, shutdown, sent, handlers, api };
-};
+/** Hard gate (R-clean-1): every test reaps what it spawned, even when an assertion fails. */
+afterEach(async () => {
+  for (const pid of tracked) killNow(pid);
+  await sleep(60);
+  for (const pid of tracked) expect(alive(pid)).toBe(false);
+  tracked.clear();
+  delete process.env.PI_KIT_RELAY_THRESHOLD_MS;
+});
 
-const waitFor = async (pred: () => boolean, ms = 5000): Promise<void> => {
+const waitFor = async (pred: () => boolean, ms = 8000): Promise<void> => {
   const end = Date.now() + ms;
   while (Date.now() < end) { if (pred()) return; await sleep(20); }
 };
 
-it("R1 missing timeout gets the default; explicit values are preserved", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const h = harness(cwd);
-  const missing: any = { command: "echo hi" };
-  h.handlers.get("tool_call")![0]({ toolName: "bash", input: missing }, { cwd });
-  expect(missing.timeout).toBe(120);
-  const explicit: any = { command: "echo hi", timeout: 60 };
-  h.handlers.get("tool_call")![0]({ toolName: "bash", input: explicit }, { cwd });
-  expect(explicit.timeout).toBe(60);
-});
-
-it("R2 long timeout blocks and moves the command to the background", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const h = harness(cwd);
-  const r = h.call(900);
-  expect(r.block).toBe(true);
-  expect(r.reason).toContain("moved to the background");
-  expect(r.reason).toContain("bg_");
-  expect(r.reason).toContain("Log:");
-  const store = createJobStore(runDir(cwd));
-  store.load();
-  const job = store.all().find((j) => r.reason.includes(j.id));
-  expect(job).toBeDefined();
-  await waitFor(() => { store.load(); return store.get(job!.id)?.status !== "running"; });
-  store.load();
-  expect(store.get(job!.id)?.status).toBe("completed");
-});
-
-it("R3 a timeout at or below the threshold passes through untouched", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const h = harness(cwd);
-  expect(h.call(60)).toBeUndefined();
-  expect(h.call(120)).toBeUndefined();
-});
-
-it("R4 completion sends a steer wake with the log tail", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const h = harness(cwd);
-  const r = h.call(900);
-  await waitFor(() => h.sent.length > 0);
-  expect(h.sent[0].content).toContain("[relay-bg]");
-  expect(h.sent[0].content).toContain("log tail");
-  expect(h.sent[0].content).toContain("ok");
-  expect(r.block).toBe(true);
-});
-
-it("R5 enabled=false neither injects nor blocks", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const h = harness(cwd, { relayBg: { enabled: false } });
-  const input: any = { command: "echo hi" };
-  expect(h.handlers.get("tool_call")![0]({ toolName: "bash", input }, { cwd })).toBeUndefined();
-  expect(input.timeout).toBeUndefined();
-  expect(h.call(900)).toBeUndefined();
-});
-
-it("R6 nested calls and other tools are ignored", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const h = harness(cwd);
-  expect(h.call(900, "bash", { parentToolCallId: "x" })).toBeUndefined();
-  expect(h.call(900, "read")).toBeUndefined();
-});
-
-it("R8 relay-bg works without vigil-todo loaded (shared/bg only)", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const h = harness(cwd);
-  const r = h.call(900);
-  expect(r.block).toBe(true);
-  await waitFor(() => h.sent.length === 1);
-  expect(h.sent[0].details.exitCode).toBe(0);
-});
-
-it("R9 shutdown leaves no running relay job or child process", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const h = harness(cwd);
-  const r = h.call(3600, "bash", {});
-  void r;
-  const store = createJobStore(runDir(cwd));
-  store.load();
-  const job = store.all().find((j) => j.status === "running")!;
-  expect(job).toBeDefined();
-  h.shutdown();
-  await waitFor(() => { try { process.kill(job.pid, 0); return false; } catch { return true; } }, 5000);
-  expect(() => process.kill(job.pid, 0)).toThrow();
-  store.load();
-  expect(store.get(job.id)?.status).not.toBe("running");
-  const mon = createMonitor();
-  expect(mon.pending()).toBe(0);
-});
-
-it("R10 fifty backgrounded jobs leave no accumulated monitor state", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const h = harness(cwd);
-  let woke = 0;
-  for (let i = 0; i < 50; i++) {
-    if (h.call(900)) woke++;
-  }
-  expect(woke).toBe(50);
-  await waitFor(() => h.sent.length >= 50, 20000);
-  expect(h.sent.length).toBeGreaterThanOrEqual(50);
-  const store = createJobStore(runDir(cwd));
-  store.load();
-  expect(store.all().filter((j) => j.status === "running")).toHaveLength(0);
-  expect(createMonitor().pending()).toBe(0);
-  expect(existsSync(runDir(cwd))).toBe(true);
-}, 40_000);
-
-it("R7 relay-bg and vigil-todo coexist; the relay job is visible to vigil-todo", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const h = harness(cwd);
-  const r = h.call(900);
-  const jobId = /bg_[a-z0-9]+/.exec(r.reason)![0];
+const harness = (cwd: string, settings: unknown = {}) => {
+  const handlers = new Map<string, any>();
+  const sent: any[] = [];
   const tools = new Map<string, any>();
-  const vHandlers = new Map<string, any>();
-  const branch: any[] = [{ type: "custom", customType: "rpiv-todo-state", data: { action: "snapshot", params: {}, tasks: [], nextId: 1, counters: { turnsUsed: 0, wakeWatermark: 0, renudgeBudget: 0 } } }];
-  const vApi: any = {
-    on: (n: string, f: any) => { const l = vHandlers.get(n) ?? []; l.push(f); vHandlers.set(n, l); return () => {}; },
+  const api: any = {
+    on: (n: string, f: any) => { const l = handlers.get(n) ?? []; l.push(f); handlers.set(n, l); return () => {}; },
+    getSettings: () => settings,
+    sendMessage: (m: any) => sent.push(m),
     registerTool: (d: any) => tools.set(d.name, d),
-    registerCommand: () => {}, registerShortcut: () => {},
-    appendEntry: (t: string, d: any) => branch.push({ type: "custom", customType: t, data: d }),
+    registerCommand: () => {}, registerShortcut: () => {}, appendEntry: () => {},
     getAllTools: () => [{ name: "todo", sourceInfo: { source: "pi-kit" } }],
-    getSettings: () => ({}), sendMessage: () => {},
   };
-  vigilTodo(vApi);
-  const vCtx: any = {
+  const ctx: any = {
     cwd, hasUI: false, mode: "text", isIdle: () => true, abort: () => {},
     ui: { notify: () => {}, setWidget: () => {}, setStatus: () => {} },
     executeTool: async () => ({ isError: false, result: { content: [], details: {}, structuredContent: { exit_code: 0 } } }),
-    sessionManager: { getSessionId: () => "S", getCwd: () => cwd, getBranch: () => branch, getSessionDir: () => join(cwd, ".s") },
-  };
-  await vHandlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, vCtx);
-  expect([...tools.keys()].sort()).toEqual(["bg_kill", "bg_list", "bg_run", "todo"]);
-  const list = await tools.get("bg_list").execute("t", {}, undefined, undefined, vCtx);
-  expect(list.content[0].text).toContain(jobId);
-});
-
-it("R4b a failing background command wakes with its exit code and no success claim", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const h = harness(cwd);
-  const input: any = { command: "exit 3", timeout: 900 };
-  expect(h.handlers.get("tool_call")![0]({ toolName: "bash", input }, { cwd }).block).toBe(true);
-  await waitFor(() => h.sent.length === 1);
-  expect(h.sent[0].content).toContain("exit 3");
-  expect(h.sent[0].content).not.toContain("✓ exit 0");
-});
-
-it("R2b empty commands and spawn failures fall back to the original bash call", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const h = harness(cwd);
-  expect(h.handlers.get("tool_call")![0]({ toolName: "bash", input: { command: "  ", timeout: 900 } }, { cwd })).toBeUndefined();
-  // Point the session at a directory that disappears, so the shared spawn layer fails.
-  const gone = mkdtempSync(join(tmpdir(), "relay-gone-"));
-  h.handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, { cwd: gone });
-  rmSync(gone, { recursive: true, force: true });
-  expect(h.handlers.get("tool_call")![0]({ toolName: "bash", input: { command: "echo hi", timeout: 900 } }, { cwd: gone })).toBeUndefined();
-});
-
-it("R5b a throwing wake channel does not break the job lifecycle", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const handlers = new Map<string, any>();
-  const api: any = {
-    on: (n: string, f: any) => { const l = handlers.get(n) ?? []; l.push(f); handlers.set(n, l); return () => {}; },
-    getSettings: () => ({}),
-    sendMessage: () => { throw new Error("channel down"); },
+    sessionManager: { getSessionId: () => "S", getSessionFile: () => join(cwd, "s.jsonl"), getCwd: () => cwd, getBranch: () => [], getSessionDir: () => join(cwd, ".s") },
   };
   relayBg(api);
-  handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, { cwd });
-  const r = handlers.get("tool_call")![0]({ toolName: "bash", input: { command: "echo ok", timeout: 900 } }, { cwd });
-  expect(r.block).toBe(true);
-  await sleep(600);
+  handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, ctx);
+  const emit = (n: string, e: any) => (handlers.get(n) ?? []).reduce(async (p: any, f: any) => { await p; return f(e, ctx); }, Promise.resolve());
+  const bash = (params: any, signal?: AbortSignal) =>
+    tools.get("bash").execute("call-1", params, signal, undefined, ctx);
+  const shutdown = () => emit("session_shutdown", { type: "session_shutdown" });
+  return { api, ctx, tools, sent, handlers, emit, bash, shutdown, call: bash };
+};
+
+const jobsIn = (cwd: string): Job[] => {
+  const s = createJobStore(runDir(cwd));
+  s.load();
+  return s.all();
+};
+
+it("R1 ls with timeout 300 returns synchronously: no job, no log, not backgrounded", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "250";
+  const h = harness(cwd);
+  const t0 = Date.now();
+  const r: any = await h.bash({ command: "ls", timeout: 300 });
+  const elapsed = Date.now() - t0;
+  expect(r.isError).toBeFalsy();
+  expect(r.details?.backgrounded).toBeUndefined();
+  expect(JSON.stringify(r.content)).not.toContain("moved to the background");
+  expect(elapsed).toBeLessThan(250);                       // never reached the takeover threshold
+  expect(jobsIn(cwd)).toEqual([]);                          // no job record
+  const logFiles = existsSync(runDir(cwd)) ? readdirSync(runDir(cwd)).filter((f) => f.endsWith(".log")) : [];
+  expect(logFiles).toEqual([]);                              // no temp log left behind
+  await h.shutdown();
+});
+
+it("R2 a fast command without a timeout also stays synchronous", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "250";
+  const h = harness(cwd);
+  const r: any = await h.bash({ command: "echo ok" });
+  expect(r.isError).toBeFalsy();
+  expect(JSON.stringify(r.content)).toContain("ok");
+  expect(jobsIn(cwd)).toEqual([]);
+  await h.shutdown();
+});
+
+it("R3/R5/R12 a long command is taken over: same pid, visible in bg_list, wake carries the last log line", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "250";
+  const h = harness(cwd);
+  const before = Date.now();
+  const r: any = await h.bash({ command: "echo first; sleep 0.8; echo last-line", timeout: 300 });
+  expect(r.isError).toBeFalsy();                             // a normal result, not an error
+  expect(r.details?.backgrounded).toBe(true);
+  expect(r.details?.jobId).toMatch(/^bg_/);
+  expect(Date.now() - before).toBeLessThan(3000);
+  const jobId: string = r.details.jobId;
+  tracked.add(r.details.pid);
+
   const store = createJobStore(runDir(cwd));
   store.load();
-  expect(store.all().some((j) => j.status === "completed")).toBe(true);
+  const job = store.get(jobId)!;
+  expect(job.pid).toBe(r.details.pid);                       // same live process
+  expect(job.status).toBe("running");
+  expect(job.owner).toBe("relay-bg");
+  expect(job.taskId).toBeUndefined();
+
+  await waitFor(() => h.sent.length > 0, 10_000);
+  const wake = String(h.sent[0].content);
+  expect(wake).toContain(jobId);
+  expect(wake).toContain("✓ exit 0");
+  expect(wake).toContain("last-line");                       // no flush race: the final line is in the tail
+  store.load();
+  expect(store.get(jobId)?.status).toBe("completed");
+  await h.shutdown();
 });
 
-it("R9b shutdown skips finished jobs and tolerates missing records", () => {
+it("R7 a note-timeout command is backgrounded then hard-killed by its deadline, with no live pid", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "250";
   const h = harness(cwd);
-  h.call(900);
-  h.shutdown();                                  // one job may already be finished: no throw
-  h.shutdown();                                  // second shutdown: nothing left to do
+  const r: any = await h.bash({ command: "sleep 10", timeout: 1 });   // 1s hard deadline, 250ms threshold
+  expect(r.details?.backgrounded).toBe(true);
+  const pid: number = r.details.pid;
+  tracked.add(pid);
+  expect(alive(pid)).toBe(true);
+  await waitFor(() => !alive(pid), 5000);                    // the post-takeover deadline timer kills it
+  expect(alive(pid)).toBe(false);
+  await waitFor(() => h.sent.length > 0, 5000);
+  expect(String(h.sent[0].content)).toContain("killed");
   const store = createJobStore(runDir(cwd));
   store.load();
-  expect(store.all().every((j) => j.status !== "running")).toBe(true);
+  expect(store.all().filter((j) => j.status === "running")).toEqual([]);
+  expect(store.get(r.details.jobId)?.status).toBe("killed");
+  await h.shutdown();
 });
 
-it("R8b a changed working directory is picked up from the tool context", () => {
+it("R6 a short explicit timeout stays on pi's native path and is killed by pi, not backgrounded", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "5000";           // pi's own 1s timeout is below the threshold
   const h = harness(cwd);
-  const other = mkdtempSync(join(tmpdir(), "relay2-"));
-  const missing: any = { command: "echo hi" };
-  h.handlers.get("tool_call")![0]({ toolName: "bash", input: missing }, { cwd: other });
-  expect(missing.timeout).toBe(120);
-  expect(existsSync(runDir(other))).toBe(true);
+  const r: any = await h.bash({ command: "sleep 5", timeout: 1 }).then((x: any) => x, (e: any) => e);
+  // Native path: pi's own deadline kills it and reports the standard timeout error.
+  expect(String(r?.message ?? JSON.stringify(r?.content ?? ""))).toMatch(/timed out/i);
+  expect(r?.details?.backgrounded).toBeUndefined();
+  expect(jobsIn(cwd)).toEqual([]);                            // pi killed it; no relay job
+  await h.shutdown();
 });
 
-it("R2c non-string commands are left to pi", () => {
+it("R8 enabled:false keeps everything native even past the threshold", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "250";
+  const h = harness(cwd, { relayBg: { enabled: false } });
+  const r: any = await h.bash({ command: "sleep 0.6; echo done", timeout: 300 });
+  expect(r.details?.backgrounded).toBeUndefined();
+  expect(JSON.stringify(r.content)).toContain("done");
+  expect(jobsIn(cwd)).toEqual([]);
+  await h.shutdown();
+});
+
+it("R9 a nested bash call never takes over", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "250";
   const h = harness(cwd);
-  expect(h.handlers.get("tool_call")![0]({ toolName: "bash", input: { command: 42, timeout: 900 } }, { cwd })).toBeUndefined();
+  await h.emit("tool_call", { type: "tool_call", toolName: "bash", toolCallId: "nested-1", parentToolCallId: "outer", input: {} });
+  const r: any = await h.tools.get("bash").execute("nested-1", { command: "sleep 0.6; echo nested", timeout: 300 }, undefined, undefined, h.ctx);
+  expect(r.details?.backgrounded).toBeUndefined();
+  expect(JSON.stringify(r.content)).toContain("nested");
+  expect(jobsIn(cwd)).toEqual([]);
+  await h.shutdown();
 });
 
-it("R4c a silent command wakes without a log-tail block", async () => {
+it("R10 aborting during the sync wait kills the process and records no job", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "1000";
   const h = harness(cwd);
-  expect(h.handlers.get("tool_call")![0]({ toolName: "bash", input: { command: "true", timeout: 900 } }, { cwd }).block).toBe(true);
-  await waitFor(() => h.sent.length === 1);
-  expect(h.sent[0].content).toContain("✓ exit 0");
-  expect(h.sent[0].content).not.toContain("log tail");
+  const ac = new AbortController();
+  const p = h.bash({ command: "sleep 5", timeout: 300 }, ac.signal).then(() => "resolved", (e: any) => e);
+  await sleep(80);
+  ac.abort();
+  const err = await p;
+  expect(String(err)).toContain("aborted");
+  await sleep(100);
+  expect(jobsIn(cwd)).toEqual([]);
+  await h.shutdown();
 });
 
-it("R1b the config file is read from XDG_CONFIG_HOME and can disable relay-bg", () => {
-  const home = mkdtempSync(join(tmpdir(), "relay-home-"));
-  mkdirSync(join(home, "pi-kit"), { recursive: true });
-  writeFileSync(join(home, "pi-kit", "config.json"), JSON.stringify({ relayBg: { enabled: false } }));
-  const old = process.env.XDG_CONFIG_HOME;
-  process.env.XDG_CONFIG_HOME = home;
-  try {
-    const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-    const h = harness(cwd);
-    const input: any = { command: "echo hi" };
-    h.handlers.get("tool_call")![0]({ toolName: "bash", input }, { cwd });
-    expect(input.timeout).toBeUndefined();
-  } finally {
-    if (old === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = old;
-  }
-});
-
-it("R1c a throwing settings source falls back to defaults", () => {
+it("R11a shutdown during the sync wait reaps the child and persists nothing", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const handlers = new Map<string, any>();
-  const api: any = {
-    on: (n: string, f: any) => { const l = handlers.get(n) ?? []; l.push(f); handlers.set(n, l); return () => {}; },
-    getSettings: () => { throw new Error("settings unavailable"); },
-    sendMessage: () => {},
-  };
-  relayBg(api);
-  handlers.get("session_start")![0]({ type: "session_start", reason: "startup" }, { cwd });
-  const input: any = { command: "echo hi" };
-  handlers.get("tool_call")![0]({ toolName: "bash", input }, { cwd });
-  expect(input.timeout).toBe(120);
-});
-
-it("R4d an externally killed job wakes with an unknown exit code", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "1500";
   const h = harness(cwd);
-  h.handlers.get("tool_call")![0]({ toolName: "bash", input: { command: "sleep 5", timeout: 900 } }, { cwd });
-  const store = createJobStore(runDir(cwd));
-  store.load();
-  const job = store.all().find((j) => j.status === "running")!;
-  process.kill(job.pid, "SIGKILL");
-  await waitFor(() => h.sent.length === 1, 5000);
-  expect(h.sent[0].content).toMatch(/✗ exit \?/);
+  const p = h.bash({ command: "sleep 5", timeout: 300 }).then(() => "resolved", (e: any) => e);
+  await sleep(80);
+  await h.shutdown();
+  await p;
+  await sleep(200);
+  expect(jobsIn(cwd).filter((j) => j.status === "running")).toEqual([]);
 });
 
-it("R9c shutdown tolerates records that disappeared with a previous session", async () => {
+it("R12 takeover jobs are visible to vigil-todo's bg_list as (unbound) and seed no task", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "250";
   const h = harness(cwd);
-  h.handlers.get("tool_call")![0]({ toolName: "bash", input: { command: "sleep 5", timeout: 900 } }, { cwd });
-  const other = mkdtempSync(join(tmpdir(), "relay-other-"));
-  h.handlers.get("session_start")![0]({ type: "session_start", reason: "resume" }, { cwd: other });
-  expect(() => h.shutdown()).not.toThrow();
-});
-
-it("R7b vigil's bg_list shows relay jobs too (one shared state)", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
-  const h = harness(cwd);
-  const r = h.call(900);
-  const relayId = /bg_[a-z0-9]+/.exec(r.reason)![0];
-
   const tools = new Map<string, any>();
   const vh = new Map<string, any>();
   const branch: any[] = [{ type: "custom", customType: "rpiv-todo-state", data: { action: "snapshot", params: {}, tasks: [], nextId: 1, counters: { turnsUsed: 0, wakeWatermark: 0, renudgeBudget: 0 } } }];
@@ -314,22 +216,100 @@ it("R7b vigil's bg_list shows relay jobs too (one shared state)", async () => {
     getSettings: () => ({}), sendMessage: () => {},
   };
   vigilTodo(vApi);
-  const vCtx: any = {
-    cwd, hasUI: false, mode: "text", isIdle: () => true, abort: () => {},
-    ui: { notify: () => {}, setWidget: () => {}, setStatus: () => {} },
-    executeTool: async () => ({ isError: false, result: { content: [], details: {}, structuredContent: { exit_code: 0 } } }),
-    sessionManager: { getSessionId: () => "S", getCwd: () => cwd, getBranch: () => branch, getSessionDir: () => join(cwd, ".s") },
-  };
+  const vCtx: any = { ...h.ctx, sessionManager: { ...h.ctx.sessionManager, getBranch: () => branch } };
   await vh.get("session_start")![0]({ type: "session_start", reason: "startup" }, vCtx);
-  // Vigil starts its own job as well, then lists: both must be visible.
-  await tools.get("todo").execute("t", { action: "create", subject: "vigil work" }, undefined, undefined, vCtx);
-  const started = await tools.get("bg_run").execute("t", { command: "true", task_id: 1 }, undefined, undefined, vCtx);
-  const vigilId = /bg_[a-z0-9]+/.exec(started.content[0].text)![0];
+
+  const r: any = await h.bash({ command: "sleep 0.5; echo relayout", timeout: 300 });
+  tracked.add(r.details.pid);
   const list = await tools.get("bg_list").execute("t", {}, undefined, undefined, vCtx);
-  expect(list.content[0].text).toContain(relayId);
-  expect(list.content[0].text).toContain("(unbound)");      // relay job with taskId=None is listed, labelled
-  expect(list.content[0].text).toContain(vigilId);
-  // sharing only makes jobs visible: no vigil task was seeded for the relay job
+  expect(list.content[0].text).toContain(r.details.jobId);
+  expect(list.content[0].text).toContain("(unbound)");
   const lastSnap = (branch.filter((e: any) => e.customType === "rpiv-todo-state").at(-1))?.data;
-  expect(lastSnap.tasks).toHaveLength(1);
+  expect(lastSnap.tasks).toEqual([]);                        // no task was seeded
+  await h.shutdown();
+  await vh.get("session_shutdown")!.forEach((f: any) => f({ type: "session_shutdown" }, vCtx));
+});
+
+it("R11b shutdown while a job is backgrounded kills it, persists killed and leaves no running record", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "250";
+  const h = harness(cwd);
+  const r: any = await h.bash({ command: "sleep 10", timeout: 300 });
+  const pid: number = r.details.pid;
+  tracked.add(pid);
+  expect(alive(pid)).toBe(true);
+  await h.shutdown();
+  await waitFor(() => !alive(pid), 5000);
+  expect(alive(pid)).toBe(false);
+  const store = createJobStore(runDir(cwd));
+  store.load();
+  expect(store.get(r.details.jobId)?.status).toBe("killed");
+  expect(store.all().filter((j) => j.status === "running")).toEqual([]);
+});
+
+it("R12c a cwd switch reaps the sync-waiting child and keeps the new directory's jobs separate", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  const other = mkdtempSync(join(tmpdir(), "relay2-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "1500";
+  const h = harness(cwd);
+  const p = h.bash({ command: "sleep 5", timeout: 300 }).then(() => "resolved", (e: any) => e);
+  await sleep(80);
+  const otherCtx = { ...h.ctx, cwd: other };
+  const r: any = await h.tools.get("bash").execute("call-2", { command: "echo switched", timeout: 1 }, undefined, undefined, otherCtx);
+  expect(JSON.stringify(r.content)).toContain("switched");
+  const err = await p;
+  expect(String(err)).toContain("aborted");                  // reaped by the cwd switch
+  await sleep(100);
+  expect(jobsIn(cwd)).toEqual([]);
+  await h.shutdown();
+});
+
+it("the default threshold path works without the test override (fast command, no job)", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  const h = harness(cwd);
+  const r: any = await h.bash({ command: "echo default-threshold", timeout: 300 });
+  expect(JSON.stringify(r.content)).toContain("default-threshold");
+  expect(jobsIn(cwd)).toEqual([]);
+  await h.shutdown();
+});
+
+it("a throwing settings source, a throwing wake channel and a second session_start stay harmless", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "250";
+  const handlers = new Map<string, any>();
+  const api: any = {
+    on: (n: string, f: any) => { const l = handlers.get(n) ?? []; l.push(f); handlers.set(n, l); return () => {}; },
+    getSettings: () => { throw new Error("settings unavailable"); },
+    sendMessage: () => { throw new Error("channel down"); },
+    registerTool: () => {}, registerCommand: () => {}, registerShortcut: () => {},
+  };
+  const ctx: any = { cwd, sessionManager: { getSessionId: () => "S", getSessionFile: () => join(cwd, "s.jsonl") } };
+  relayBg(api);
+  handlers.get("session_start")![0]({ type: "session_start" }, ctx);
+  handlers.get("session_start")![0]({ type: "session_start" }, ctx);      // idempotent: dir already tracked
+  const handler = handlers.get("tool_call")![0];
+  expect(handler({ toolName: "bash", toolCallId: "x", input: {} }, ctx)).toBeUndefined();
+  expect(handler({ toolName: "read", toolCallId: "y", input: {} }, ctx)).toBeUndefined();
+  expect(handlers.get("tool_result")![0]({ toolName: "bash", toolCallId: "x" }, ctx)).toBeUndefined();
+  await sleep(50);
+  handlers.get("session_shutdown")![0]({ type: "session_shutdown" }, ctx);
+});
+
+it("R5b a backgrounded command that fails wakes with its exit code and persists failed", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "relay-"));
+  process.env.PI_KIT_RELAY_THRESHOLD_MS = "250";
+  const h = harness(cwd);
+  const r: any = await h.bash({ command: "echo about-to-fail; sleep 0.5; exit 3", timeout: 300 });
+  expect(r.details?.backgrounded).toBe(true);
+  tracked.add(r.details.pid);
+  await waitFor(() => h.sent.length > 0, 10_000);
+  const wake = String(h.sent[0].content);
+  expect(wake).toContain("✗ exit 3");
+  expect(wake).not.toContain("✓ exit 0");
+  expect(wake).toContain("about-to-fail");                  // tail still available for a failure
+  const store = createJobStore(runDir(cwd));
+  store.load();
+  expect(store.get(r.details.jobId)?.status).toBe("failed");
+  expect(store.get(r.details.jobId)?.exitCode).toBe(3);
+  await h.shutdown();
 });

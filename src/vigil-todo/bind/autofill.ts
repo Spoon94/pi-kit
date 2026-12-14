@@ -9,13 +9,19 @@ import type { VigilConfig } from "../lib/config.js";
 import { classifyOverlap, verdictAt } from "../lib/fingerprint.js";
 import { sanitizeTerminalText } from "../lib/sanitize.js";
 import { tailLines } from "../lib/tail.js";
+import { activeTaskRoots, killTaskActiveChains } from "./chains.js";
 
 export interface AutofillDeps {
   boards: BoardStore; jobs: JobStore; cfg: VigilConfig; now: number; sessionId: string;
   respawn(req: SpawnRequest): { ok: boolean; error?: string };
   notify(note: string): void;
+  /** Cancels a chain (by root id or member id) with by:"self"; required so no auto-park leaks a sibling chain. */
+  kill(idOrRoot: string, by: "self" | "external"): void;
 }
 export type AutofillAction = "completed" | "parked" | "retry" | "reverify" | "recorded";
+
+/** One "reverify " prefix at most, however many times a chain is re-verified. */
+const reverifyLabel = (label: string): string => (label.startsWith("reverify ") ? label : `reverify ${label}`);
 
 export function autofillJob(jobId: string, d: AutofillDeps): { action: AutofillAction; reason?: string } {
   const job = d.jobs.get(jobId);
@@ -59,45 +65,70 @@ export function autofillJob(jobId: string, d: AutofillDeps): { action: AutofillA
     next.status = "parked"; next.statusSince = d.now;
     next.park = { reason, at: d.now, from: task.status };
   };
+  // Every auto-park commits first, then kills the task's other active chains (never job.rootId:
+  // a self-kill would set trigger:"self" and swallow this failure's wake, R6-5).
+  const parkAndKillSiblings = (reason: string) => {
+    const res = commit((t) => park(t, reason), "parked", reason);
+    killTaskActiveChains(task.id, d.jobs, d.kill, job.rootId);
+    return res;
+  };
 
   // Human first: if the task is no longer in_progress at autofill ⇒ record evidence only, never change status/retry/park
   if (humanFirst) return commit(() => {}, "recorded");
 
+  // Per-job policy (set at spawn and inherited by retries/reverify jobs), else the global defaults.
+  const maxRetries = job.maxRetries ?? d.cfg.retries;
+  const terminalCodes = job.nonRetryableExitCodes ?? d.cfg.nonRetryableExitCodes;
+
   if (job.status === "failed" && job.exitCodeKnown && job.exitCode !== 0) {
     recordFailure(task, { exitCode: job.exitCode, ref: job.id, at: d.now, note: ev.note });
-    if (canRetry(job, d.jobs, d.cfg.retries)) {
+    const terminal = job.exitCode !== null && terminalCodes.includes(job.exitCode);
+    if (!terminal && canRetry(job, d.jobs, maxRetries)) {
       const delay = retryDelayMs(job.attempt, d.cfg.retryDelaysMs);
       d.jobs.put({ ...d.jobs.get(job.id)!, retryAt: d.now + delay });
       return commit(() => {}, "retry");
     }
-    const reason = `failed after ${job.attempt} attempts${ev.note ? ` · ${ev.note}` : ""}`;
-    return commit((t) => park(t, reason), "parked", reason);
+    const reason = terminal
+      ? `failed with terminal exit ${job.exitCode}${ev.note ? ` · ${ev.note}` : ""}`
+      : `failed after ${job.attempt} attempts${ev.note ? ` · ${ev.note}` : ""}`;
+    return parkAndKillSiblings(reason);
   }
 
   if (job.status === "killed" || !job.exitCodeKnown) {
+    // A self-requested kill (bg_kill) while a sibling chain still runs is chain cancellation, not a
+    // task failure: keep the task in_progress and leave the sibling alone. External kills and
+    // unknown exits still park (an unexpected disappearance must not be masked).
+    if (job.status === "killed" && job.kill?.requestedBy === "self"
+      && activeTaskRoots(task.id, d.jobs, job.rootId).length > 0) {
+      return commit(() => {}, "recorded");
+    }
     const reason = job.status === "killed" ? "killed" : "exit code unknown; reverify required";
-    return commit((t) => park(t, reason), "parked", reason);
+    return parkAndKillSiblings(reason);
   }
 
   // ok === true
   if (fp === "stale") {
-    if (canReverify(job, d.jobs, d.cfg.staleReverify, d.cfg.retries)) {
-      const command = task.verify?.command ?? job.command;
+    // Safe by default (§32): only a configured verify command is re-run. The job's own command is
+    // re-run only when the caller declared it idempotent with reverify:true, and reverify:false
+    // suppresses even task.verify.
+    const verifyCmd = task.verify?.command;
+    const command = job.reverify === true ? (verifyCmd ?? job.command) : verifyCmd;
+    if (job.reverify === false || command === undefined) return commit(() => {}, "recorded");
+    if (canReverify(job, d.jobs, d.cfg.staleReverify, maxRetries)) {
       const r = d.respawn({
         command, cwd: job.cwd, taskId: job.taskId, sessionId: job.sessionId,
         rootId: job.rootId, retryOf: job.id, attempt: job.attempt, staleReverifyOf: job.id,
-        label: `reverify ${job.label}`,
+        label: reverifyLabel(job.label),
+        maxRetries: job.maxRetries, reverify: job.reverify, nonRetryableExitCodes: job.nonRetryableExitCodes,
       });
       if (r.ok) {
         const root = d.jobs.get(job.rootId);
         if (root) d.jobs.put({ ...root, pendingReverify: true });
         return commit(() => {}, "reverify");
       }
-      const reason = "no free slot for reverify";
-      return commit((t) => park(t, reason), "parked", reason);
+      return parkAndKillSiblings("no free slot for reverify");
     }
-    const reason = "workspace kept changing; evidence unverified";
-    return commit((t) => park(t, reason), "parked", reason);
+    return parkAndKillSiblings("workspace kept changing; evidence unverified");
   }
 
   if (task.verifyChanged) return commit(() => {}, "recorded");

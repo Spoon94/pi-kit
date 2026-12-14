@@ -350,3 +350,25 @@ it("a conflict discovered on a later call disposes the handle for good", async (
   expect(again.ok).toBe(false);
   h.shutdown();
 });
+
+it("Q7 startJob forwards the policy fields through the same validation as bg_run", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-api-"));
+  const h = harness(cwd, [snapshot([], 1)]);
+  await h.start();
+  const vt = getVigilTodoApi()!;
+  const c = await vt.createTask({ subject: "policy" }, h.ctx);
+  const taskId = (c as any).data.taskId;
+  for (const bad of [{ retries: -1 }, { retries: 21 }, { reverify: "yes" as never },
+    { nonRetryableExitCodes: [0] }, { nonRetryableExitCodes: [256] }]) {
+    const r = await vt.startJob({ taskId, command: "true", ...bad }, h.ctx);
+    expect(r.ok, JSON.stringify(bad)).toBe(false);
+  }
+  const ok = await vt.startJob({ taskId, command: "true", retries: 0, reverify: false, nonRetryableExitCodes: [7] }, h.ctx);
+  expect(ok.ok).toBe(true);
+  const store = createJobStore(runDir(cwd));
+  store.load();
+  const job = store.all().find((j) => j.id === (ok as any).data.jobId)!;
+  expect([job.maxRetries, job.reverify, job.nonRetryableExitCodes]).toEqual([0, false, [7]]);
+  await waitFor(() => h.sent.length > 0);
+  h.shutdown();
+});

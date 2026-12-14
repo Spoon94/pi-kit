@@ -8,6 +8,8 @@ import { emptyBoard } from "../../../src/vigil-todo/board/types.js";
 import { createJobStore } from "../../../src/shared/bg/store.js";
 import type { Job } from "../../../src/shared/bg/types.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
+import { buildJobRecord } from "../../../src/shared/bg/spawn.js";
+import { autofillJob } from "../../../src/vigil-todo/bind/autofill.js";
 import { needsTimer } from "../../../src/vigil-todo/wake/deliver.js";
 
 let d: SweepDeps;
@@ -25,7 +27,7 @@ beforeEach(() => {
   const b = emptyBoard();
   b.tasks = [{ id: 1, subject: "a", status: "in_progress", inProgressSince: 0 }];
   b.nextId = 2; boards.commit("S", b);
-  d = { boards, jobs, cfg: DEFAULTS, now: 1000, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true };
+  d = { boards, jobs, cfg: DEFAULTS, now: 1000, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true, kill: () => {} };
 });
 
 it("retryAt due immediately respawns (F45)", () => {
@@ -304,4 +306,63 @@ it("sweepAll combined pass skips self-trigger and halted catch-up while still re
 it("after delivery failure, the single timer catches up after 10min (F76)", () => {
   jobs.put(j("R", { finalized: true, evidenceApplied: true, notifyState: "sent", notifySentAt: 1000 }));
   expect(catchUpScan({ ...d, now: 1000 + DEFAULTS.notifyRetryMs + 1 })).toEqual(["R"]);
+});
+
+it("Q6 sweepRespawns preserves label and the per-job policy on retries and reverify", () => {
+  const seen: any[] = [];
+  d.respawn = (req) => { seen.push(req); return { ok: true }; };
+  jobs.put(j("R", { retryAt: 500, maxRetries: 0, reverify: false, nonRetryableExitCodes: [9], label: "deploy" }));
+  sweepRespawns(d);
+  expect(seen[0].label).toBe("deploy");
+  expect(seen[0].maxRetries).toBe(0);
+  expect(seen[0].reverify).toBe(false);
+  expect(seen[0].nonRetryableExitCodes).toEqual([9]);
+
+  jobs.put(j("R2", { status: "completed", exitCode: 0, pendingReverify: true, maxRetries: 1, label: "reverify build" }));
+  const before = seen.length;
+  sweepRespawns({ ...d, now: 2000 });
+  const reverify = seen.slice(before).find((r) => r.staleReverifyOf === "R2");
+  expect(reverify?.label).toBe("reverify build");                 // prefix at most once
+  expect(reverify?.maxRetries).toBe(1);
+});
+
+it("Q6 the retried job keeps the policy and still enforces it on the next failure", () => {
+  const seen: any[] = [];
+  d.respawn = (req) => { seen.push(req); return { ok: true }; };
+  jobs.put(j("R", { retryAt: 500, maxRetries: 1, nonRetryableExitCodes: [7], label: "deploy" }));
+  sweepRespawns(d);
+  // The chain is rebuilt from the respawn request exactly as spawnJob would build it.
+  const next = { ...buildJobRecord({ ...seen[0], id: "R2", startedAt: 1, startStamp: undefined }),
+    status: "failed" as const, exitCode: 7, exitCodeKnown: true, endedAt: 2 };
+  expect(next.label).toBe("deploy");
+  expect(next.maxRetries).toBe(1);
+  expect(next.nonRetryableExitCodes).toEqual([7]);
+
+  jobs.put(next);
+  const v: any = autofillJob("R2", {
+    boards, jobs, cfg: DEFAULTS, now: 2000, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {}, kill: () => {},
+  });
+  expect(v.action).toBe("parked");
+  expect(v.reason).toContain("terminal exit 7");        // the retried job still honours the policy
+});
+
+it("Q3/Q6 a recovered pendingReverify with reverify:false is cleared without respawning", () => {
+  let calls = 0;
+  d.respawn = () => { calls++; return { ok: true }; };
+  jobs.put(j("R", { status: "completed", exitCode: 0, pendingReverify: true, reverify: false, fpVerdict: "stale" }));
+  expect(sweepRespawns(d)).toBe(0);
+  expect(calls).toBe(0);
+  expect(jobs.get("R")?.pendingReverify).toBe(false);
+});
+
+it("Q4 an auto-park from sweep kills the sibling chains, not the chain that failed", () => {
+  const killed: string[] = [];
+  d.kill = (id) => { killed.push(id); };
+  d.respawn = () => ({ ok: false });                                 // spawn failure ⇒ auto-park
+  jobs.put(j("R", { retryAt: 500 }));
+  jobs.put(j("B1", { rootId: "B", status: "running", exitCode: null, exitCodeKnown: false, endedAt: null }));
+  sweepRespawns(d);
+  expect(boards.get("S").tasks[0].status).toBe("parked");
+  expect(killed).toEqual(["B"]);
+  expect(jobs.get("R")?.kill).toBeUndefined();
 });

@@ -118,3 +118,24 @@ it("isSafeLogPath rejects a symlink inside runDir that points outside (MINOR)", 
   expect(s.isSafeLogPath(link)).toBe(false);
   expect(s.isSafeLogPath(join(d, "missing.log"))).toBe(false);
 });
+
+it("Q8 legacy jobs.json without the policy fields loads and applies defaults", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vigil-legacy-"));
+  const legacy = {
+    id: "bg_old", rootId: "bg_old", label: "old", command: "npm test", logPath: "/tmp/x.log", cwd: "/tmp",
+    pid: 1, status: "completed", exitCode: 0, exitCodeKnown: true, startedAt: 1, endedAt: 2,
+    fpVerdict: "fresh", interferers: [], attempt: 1, taskId: 1, sessionId: "S",
+    evidenceApplied: true, notifyState: "acked",
+  };
+  writeFileSync(join(dir, "jobs.json"), JSON.stringify({ jobs: [legacy] }));
+  const store = createJobStore(dir);
+  const loaded = store.load();
+  expect(loaded.degraded).toBeFalsy();
+  const j = store.get("bg_old")!;
+  expect(j.maxRetries).toBeUndefined();
+  expect(j.reverify).toBeUndefined();
+  expect(j.nonRetryableExitCodes).toBeUndefined();                 // fall back to config at decision time
+  store.put({ ...j, id: "bg_new" });
+  store.save();
+  expect(createJobStore(dir).load().degraded).toBeFalsy();
+});

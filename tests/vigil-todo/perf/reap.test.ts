@@ -27,7 +27,7 @@ const sample = (): { ms: number; saves: number } => {
   let saves = 0;
   jobs.save = () => { saves++; };                 // isolate CPU from the one-time fsync
   const d: SweepDeps = { boards, jobs, cfg: DEFAULTS, now: 1000, sessionId: "S",
-    respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true };
+    respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true, kill: () => {} };
   const t0 = performance.now();
   sweepAll(d);
   const ms = performance.now() - t0;

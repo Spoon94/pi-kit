@@ -8,6 +8,7 @@ import { emptyBoard, type Task } from "../../../src/vigil-todo/board/types.js";
 import { createJobStore } from "../../../src/shared/bg/store.js";
 import type { Job } from "../../../src/shared/bg/types.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
+import { activeTaskRoots } from "../../../src/vigil-todo/bind/chains.js";
 
 let deps: AutofillDeps;
 let boards: ReturnType<typeof createBoardStore>;
@@ -23,7 +24,59 @@ const job = (o: Partial<Job> = {}): Job => ({
 beforeEach(() => {
   boards = createBoardStore(); jobs = createJobStore(mkdtempSync(join(tmpdir(), "{{SECRET_dzs7b2he}}")));
   const b = emptyBoard(); b.tasks = [task()]; b.nextId = 2; boards.commit("S", b);
-  deps = { boards, jobs, cfg: DEFAULTS, now: 300, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {} };
+  deps = { boards, jobs, cfg: DEFAULTS, now: 300, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {}, kill: () => {} };
+});
+
+describe("per-job retry policy (Q1/Q2)", () => {
+  const failed = (o: Partial<Job> = {}): Job => job({ status: "failed", exitCode: 1, endedAt: 200, ...o });
+  const reset = (): void => {
+    boards = createBoardStore(); jobs = createJobStore(mkdtempSync(join(tmpdir(), "vigil-af-")));
+    const b = emptyBoard(); b.tasks = [task()]; b.nextId = 2; boards.commit("S", b);
+    deps = { boards, jobs, cfg: DEFAULTS, now: 300, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {}, kill: () => {} };
+  };
+  const taskRow = () => boards.get("S").tasks[0];
+
+  it("Q1 retries:0 parks a non-zero exit immediately, with no backoff and an external wake", () => {
+    jobs.put(failed({ maxRetries: 0 }));
+    const r = autofillJob("A", deps);
+    expect(r.action).toBe("parked");
+    expect(r.reason).toContain("failed after 1 attempts");
+    expect(jobs.get("A")?.retryAt).toBeUndefined();
+    expect(taskRow().status).toBe("parked");
+    expect(taskRow().park?.reason).toContain("failed after 1 attempts");
+    expect(taskRow().evidence?.[0]?.trigger).toBeUndefined();       // evidence is not self-killed
+  });
+
+  it("Q1 retries:2 retries twice and parks on the third attempt", () => {
+    jobs.put(failed({ maxRetries: 2, attempt: 1 }));
+    expect(autofillJob("A", deps).action).toBe("retry");
+    jobs.put(job({ id: "B", rootId: "A", retryOf: "A", attempt: 2, maxRetries: 2, status: "failed", exitCode: 1, taskId: 1, sessionId: "S" }));
+    expect(autofillJob("B", deps).action).toBe("retry");
+    jobs.put(job({ id: "C", rootId: "A", retryOf: "B", attempt: 3, maxRetries: 2, status: "failed", exitCode: 1, taskId: 1, sessionId: "S" }));
+    const r = autofillJob("C", deps);
+    expect(r.action).toBe("parked");
+    expect(r.reason).toContain("failed after 3 attempts");
+  });
+
+  it("Q2 a per-job terminal code parks at once; other codes still retry", () => {
+    jobs.put(failed({ nonRetryableExitCodes: [10], exitCode: 10 }));
+    const r = autofillJob("A", deps);
+    expect(r.action).toBe("parked");
+    expect(r.reason).toContain("terminal exit 10");
+    expect(jobs.get("A")?.retryAt).toBeUndefined();
+
+    reset();
+    jobs.put(failed({ nonRetryableExitCodes: [10], exitCode: 1 }));
+    expect(autofillJob("A", deps).action).toBe("retry");            // 1 is not terminal for this chain
+  });
+
+  it("Q2 the global default makes 127 terminal, and a per-job [] opts out", () => {
+    jobs.put(failed({ exitCode: 127 }));
+    expect(autofillJob("A", deps).reason).toContain("terminal exit 127");
+    reset();
+    jobs.put(failed({ exitCode: 127, nonRetryableExitCodes: [] }));
+    expect(autofillJob("A", deps).action).toBe("retry");            // [] replaces the global list
+  });
 });
 
 describe("success path", () => {
@@ -46,11 +99,21 @@ describe("success path", () => {
 
 describe("stale auto-reverify", () => {
   it("first stale triggers reverify without parking or completing (F64)", () => {
-    jobs.put(job({ fpEnd: "Y" }));
+    jobs.put(job({ fpEnd: "Y", reverify: true }));            // §32: re-running job.command is opt-in
     const r = autofillJob("A", deps);
     expect(r.action).toBe("reverify");
     expect(boards.get("S").tasks[0].status).toBe("in_progress");
     expect(jobs.get("A")?.pendingReverify).toBe(true);
+  });
+  it("Q3 default (no task.verify, reverify omitted) records instead of re-running the command", () => {
+    let calls = 0;
+    deps.respawn = () => { calls++; return { ok: true }; };
+    jobs.put(job({ fpEnd: "Y" }));
+    const r = autofillJob("A", deps);
+    expect(r.action).toBe("recorded");
+    expect(calls).toBe(0);                                    // consumed command is never re-executed
+    expect(boards.get("S").tasks[0].status).toBe("in_progress");
+    expect(jobs.get("A")?.pendingReverify).toBeUndefined();
   });
   it("reverify runs task.verify.command when present (F68)", () => {
     const b = boards.get("S"); b.tasks[0].verify = { kind: "command", command: "npm run check" }; boards.commit("S", b);
@@ -61,17 +124,43 @@ describe("stale auto-reverify", () => {
     expect(cmd).toBe("npm run check");
   });
   it("reverify quota exhausted → parked (F20)", () => {
-    jobs.put(job({ fpEnd: "Y" }));
+    jobs.put(job({ fpEnd: "Y", reverify: true }));
     jobs.put(job({ id: "R1", rootId: "A", retryOf: "A", staleReverifyOf: "A", fpEnd: "Z" }));
     expect(autofillJob("A", { ...deps, now: 400 }).action).toBe("parked");
   });
   it("reverify rejected by capacity → parked (F69)", () => {
     deps.respawn = () => ({ ok: false, error: "capacity" });
-    jobs.put(job({ fpEnd: "Y" }));
+    jobs.put(job({ fpEnd: "Y", reverify: true }));
     const r = autofillJob("A", deps);
     expect(r.action).toBe("parked");
     expect(r.reason).toContain("slot");
   });
+  it("Q3 reverify:true with no task.verify re-runs the job command", () => {
+    let cmd = "";
+    deps.respawn = (req) => { cmd = req.command; return { ok: true }; };
+    jobs.put(job({ fpEnd: "Y", reverify: true }));
+    expect(autofillJob("A", deps).action).toBe("reverify");
+    expect(cmd).toBe("npm test");
+  });
+  it("Q3 reverify:false suppresses reverify even when task.verify is set", () => {
+    const b = boards.get("S"); b.tasks[0].verify = { kind: "command", command: "npm run check" }; boards.commit("S", b);
+    let calls = 0;
+    deps.respawn = () => { calls++; return { ok: true }; };
+    jobs.put(job({ fpEnd: "Y", reverify: false }));
+    expect(autofillJob("A", deps).action).toBe("recorded");
+    expect(calls).toBe(0);
+    expect(boards.get("S").tasks[0].status).toBe("in_progress");
+  });
+  it("Q3 the reverify job inherits the policy and never doubles the 'reverify ' prefix", () => {
+    const seen: any[] = [];
+    deps.respawn = (req) => { seen.push(req); return { ok: true }; };
+    jobs.put(job({ fpEnd: "Y", label: "reverify deploy", reverify: true, maxRetries: 0, nonRetryableExitCodes: [3] }));
+    autofillJob("A", deps);
+    expect(seen[0].label).toBe("reverify deploy");
+    expect(seen[0].maxRetries).toBe(0);
+    expect(seen[0].nonRetryableExitCodes).toEqual([3]);
+  });
+
   it("a task with verifyChanged cannot auto-complete (F53)", () => {
     const b = boards.get("S"); b.tasks[0].verifyChanged = true; boards.commit("S", b);
     jobs.put(job());
@@ -186,6 +275,7 @@ describe("reverify branch boundedness (§5.2.1 / BLOCKER)", () => {
       endedAt: 10 + i, fpStart: "X", fpEnd: i === n - 1 && lastStale ? "Y" : "Z",
       fpVerdict: i === n - 1 && lastStale ? "stale" : "unknown",
       taskId: 1, sessionId: "S",
+      reverify: true,                                          // §32: keep the bound proof exercising reverify
     })));
     return ids;
   };
@@ -212,5 +302,100 @@ describe("reverify branch boundedness (§5.2.1 / BLOCKER)", () => {
     expect(ids).toHaveLength(5);
     expect(autofillJob("RV", deps).action).toBe("retry");
     expect(jobs.get("RV")?.retryAt).toBeDefined();
+  });
+});
+
+describe("auto-park kills sibling chains (Q4/Q5)", () => {
+  const rootB = (o: Partial<Job> = {}): Job => job({
+    id: "B1", rootId: "B", label: "sibling", command: "sleep 10", status: "running",
+    exitCode: null, exitCodeKnown: false, endedAt: null, taskId: 1, sessionId: "S", ...o,
+  });
+
+  it("Q4 a terminal exit kills the sibling chain but not the chain that triggered the park", () => {
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({ status: "failed", exitCode: 10, nonRetryableExitCodes: [10], endedAt: 250 }));
+    jobs.put(rootB());
+    const r = autofillJob("A", deps);
+    expect(r.action).toBe("parked");
+    expect(killed).toEqual(["B"]);                       // sibling only
+    expect(killed).not.toContain("A");                   // self-kill would suppress the failure wake (R6-5)
+    expect(jobs.get("B1")?.kill).toBeUndefined();        // the stub does not mutate; real kill is covered by Q9
+    expect(boards.get("S").tasks[0].status).toBe("parked");
+  });
+
+  it("Q4 a backoff sibling (retryAt) is killed too; purged chains are ignored", () => {
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({ status: "failed", exitCode: 1, attempt: 6 }));   // exhausted ⇒ park
+    jobs.put(rootB({ status: "failed", retryAt: 999 }));
+    jobs.put(rootB({ id: "P1", rootId: "P", purged: true }));
+    autofillJob("A", deps);
+    expect(killed).toEqual(["B"]);
+  });
+
+  it("Q4 a failing reverify child must not self-kill its root (the root still looks active)", () => {
+    // Real sequence: root A exits 0 with fp:stale → autofill spawns reverify child RV and sets
+    // A.pendingReverify = true; RV fails before sweep clears that flag; a sibling B is running.
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({
+      status: "completed", exitCode: 0, fpEnd: "Y", fpVerdict: "stale",
+      pendingReverify: true, endedAt: 100, label: "deploy", maxRetries: 0,
+    }));
+    jobs.put(job({
+      id: "RV", rootId: "A", retryOf: "A", staleReverifyOf: "A", attempt: 1, maxRetries: 0,
+      status: "failed", exitCode: 1, exitCodeKnown: true, endedAt: 200, label: "reverify deploy",
+      taskId: 1, sessionId: "S",
+    }));
+    jobs.put(rootB());
+    const r = autofillJob("RV", deps);
+    expect(r.action).toBe("parked");
+    expect(killed).toEqual(["B"]);                        // sibling only
+    expect(killed).not.toContain("A");                    // self-killing A would suppress RV's failure wake (R6-5)
+    // A is genuinely active here (pendingReverify), which is exactly why the exclusion is required.
+    expect(activeTaskRoots(1, jobs, "A")).not.toContain("A");
+    expect(activeTaskRoots(1, jobs)).toContain("A");
+  });
+
+  it("Q5 a self kill while a sibling runs records instead of parking", () => {
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({ status: "killed", exitCode: null, exitCodeKnown: false, kill: { requestedBy: "self", at: 250 } }));
+    jobs.put(rootB());
+    const r = autofillJob("A", deps);
+    expect(r.action).toBe("recorded");
+    expect(boards.get("S").tasks[0].status).toBe("in_progress");
+    expect(killed).toEqual([]);                          // the sibling keeps running
+    expect(jobs.get("B1")?.kill).toBeUndefined();
+  });
+
+  it("Q5 a self kill with no sibling still parks the task", () => {
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({ status: "killed", exitCode: null, exitCodeKnown: false, kill: { requestedBy: "self", at: 250 } }));
+    const r = autofillJob("A", deps);
+    expect(r.action).toBe("parked");
+    expect(r.reason).toBe("killed");
+    expect(killed).toEqual([]);
+  });
+
+  it("Q5 an external kill parks and kills the running sibling", () => {
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({ status: "killed", exitCode: null, exitCodeKnown: false, kill: { requestedBy: "external", at: 250 } }));
+    jobs.put(rootB());
+    expect(autofillJob("A", deps).action).toBe("parked");
+    expect(killed).toEqual(["B"]);
+    expect(boards.get("S").tasks[0].status).toBe("parked");
+  });
+
+  it("Q5 an unknown exit code parks and kills the sibling", () => {
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({ status: "failed", exitCode: null, exitCodeKnown: false, endedAt: 250 }));
+    jobs.put(rootB());
+    expect(autofillJob("A", deps).action).toBe("parked");
+    expect(killed).toEqual(["B"]);
   });
 });

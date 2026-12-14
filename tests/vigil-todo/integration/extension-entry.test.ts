@@ -7,6 +7,7 @@ import vigilTodo from "../../../extensions/vigil-todo.js";
 import { replayBranch } from "../../../src/vigil-todo/board/replay.js";
 import { emptyBoard, type BoardState } from "../../../src/vigil-todo/board/types.js";
 import { createJobStore, runDir } from "../../../src/shared/bg/store.js";
+import { killNow } from "../../../src/shared/bg/kill.js";
 import { readStartStamp } from "../../../src/shared/bg/spawn.js";
 import type { Job } from "../../../src/shared/bg/types.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
@@ -1966,6 +1967,55 @@ it("F165 a first-use bg_run (no prior update) completes the task automatically",
   expect(task.evidence.some((e: any) => e.chainFinal && e.ok && e.known)).toBe(true);
 });
 
+
+it("Q9 a terminal exit auto-parks the task and kills the sibling chain's real process", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-ext-"));
+  setupJobs(cwd, []);
+  const b = emptyBoard();
+  b.tasks = [{ id: 1, subject: "two chains", status: "in_progress", inProgressSince: 0 }];
+  b.nextId = 2;
+  const branch: unknown[] = [snapshot(b)];
+  const h = makeHarness(cwd, branch, true);
+  vigilTodo(h.api);
+  await h.emit("session_start", { type: "session_start", reason: "startup" });
+
+  const long = await h.runTool("bg_run", { command: "sleep 10", task_id: 1, label: "sibling" });
+  expect(long.isError).toBeFalsy();
+  const store = createJobStore(runDir(cwd));
+  store.load();
+  const sibling = store.all().find((j) => j.label === "sibling")!;
+  const siblingPid = sibling.pid;
+  expect(() => process.kill(siblingPid, 0)).not.toThrow();
+
+  vi.useRealTimers();                                   // real processes + real kill escalation
+  const failing = await h.runTool("bg_run", {
+    command: "exit 10", task_id: 1, label: "terminal", retries: 0, non_retryable_exit_codes: [10],
+  });
+  expect(failing.isError).toBeFalsy();
+
+  const deadline = Date.now() + 10_000;
+  let parked = false;
+  while (Date.now() < deadline) {
+    const last = (branch.filter((e: any) => e?.customType === "rpiv-todo-state") as any[]).at(-1)?.data;
+    if (last?.tasks?.[0]?.status === "parked") { parked = true; break; }
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  expect(parked).toBe(true);
+  const parkedTask = (branch.filter((e: any) => e?.customType === "rpiv-todo-state") as any[]).at(-1)?.data.tasks[0];
+  expect(parkedTask.park?.reason).toContain("terminal exit 10");
+
+  const killDeadline = Date.now() + 10_000;
+  while (Date.now() < killDeadline) {
+    try { process.kill(siblingPid, 0); } catch { break; }
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  expect(() => process.kill(siblingPid, 0)).toThrow();   // ESRCH: the orphan chain is gone
+  const after = createJobStore(runDir(cwd));
+  after.load();
+  expect(after.all().filter((j) => j.status === "running")).toEqual([]);
+  for (const j of after.all()) if (j.pid !== siblingPid) try { killNow(j.pid); } catch { /* already gone */ }
+  await h.emit("session_shutdown", { type: "session_shutdown" });
+});
 
 it("C8 clearing an id with force kills its real child and never wakes or resurrects it", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "vigil-ext-"));

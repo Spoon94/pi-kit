@@ -23,6 +23,10 @@ export interface Job {
   taskId?: number; sessionId?: string;
   /** Which extension spawned the job; exits are dispatched only to that owner. */
   owner?: Owner;
+  /** Per-chain policy snapshot (set at spawn; inherited by retries and reverify jobs). */
+  maxRetries?: number;
+  reverify?: boolean;
+  nonRetryableExitCodes?: number[];
   rootId: string; retryOf?: string; attempt: number;
   retryAt?: number;
   finalized?: boolean;

@@ -25,6 +25,7 @@ Each key is resolved independently: if the key appears at the highest layer with
 | `retries` | int | 0 | 20 | 5 | Immediate (next retry decision; total attempts = 1 + retries = 6) |
 | `retryDelaysMs` | int[] | 0 (per item) | 3600000 (per item) | `[0, 30000, 120000, 300000, 600000]` | Immediate (next backoff schedule; five tiers) |
 | `staleReverify` | int | 0 | 10 | 1 | Immediate (next stale decision) |
+| `nonRetryableExitCodes` | int[] | 1 (per item) | 255 (per item) | `[2, 126, 127]` | Immediate (next failure decision); per-job `non_retryable_exit_codes` replaces it, `[]` opts out |
 | `maxTurns` | int | 1 | 10000 | 50 | Immediate (first-line gate in `tryDeliver`) |
 | `maxConcurrentJobs` | int | 1 | 200 | 10 | Immediate (next spawn admission) |
 | `completedTtlMs` | int | 1 | 31536000000 (365 days) | 604800000 (7 days) | Immediate (next GC) |
@@ -71,6 +72,35 @@ The configuration layers (file / `settings.vigilTodo` / `settings.bgRun`) may co
 ```
 
 `snippets.<tool>` overrides per tool (the four should differ; the Available tools section shows one line per tool); `promptSnippet` is kept for backward compatibility and acts as the fallback for tools without a per-tool override. The priority chain is the same as the main configuration (file > settings.vigilTodo > legacy.bgRun > defaults), with per-key fallback for both global and per-tool values. `promptGuidelines` is shared (pi's buildRules deduplicates, so it does not grow 4×). Tools are registered or re-registered with the effective values at `session_start`: a guidance change takes effect on the **next session_start (or `/reload`)**; no pi restart is needed. The default guidance covers bg_run-vs-bash choice, WIP=1, park reason, evidence-based completion, clear scope, and acting immediately after a wake.
+
+## Per-job retry policy (`bg_run` / `startJob`)
+
+Three optional, orthogonal parameters override the config for one chain (they are inherited by that
+chain's retries and its reverify job):
+
+| Parameter | Type | Effect |
+|---|---|---|
+| `retries` | int 0..20 | Retry budget for this chain. `0` = a non-zero exit parks immediately (one-shot commands). |
+| `reverify` | boolean | `true` = a stale workspace may re-run **this command** (declare it idempotent); `false` = never auto-reverify, even with `task.verify`; omitted = only `task.verify.command` is re-run. |
+| `non_retryable_exit_codes` | int[] 1..255, ≤64, deduplicated | Exit codes that are terminal for this chain (parks immediately with `terminal exit N`). **Replaces** `nonRetryableExitCodes`; `[]` opts out of the global list. |
+
+### Stale workspaces are safe by default
+
+If a job succeeds but the workspace changed during its run (`fp:stale`), vigil-todo no longer re-runs
+`job.command` unless you asked for it:
+
+| `reverify` | `task.verify` | Behaviour |
+|---|---|---|
+| omitted | set | re-runs `task.verify.command` |
+| omitted | not set | records the stale evidence and **does not re-run anything**; the wake offers `accept:"stale"` or `todo verify` |
+| `true` | either | re-runs `task.verify.command`, else `job.command` |
+| `false` | either | records the evidence, never reverifies |
+
+Consuming commands (`hao wait`, deploy scripts, anything that can only run once) should be started with
+`{ retries: 0, reverify: false }`; see `docs/vigil-todo/dispatching-agents.md`.
+
+`nonRetryableExitCodes` defaults to `[2, 126, 127]` (shell misuse, not executable, command not found).
+Some tools use exit 2 for ordinary errors; override globally with `[]` or per job.
 
 ## Why `taskRetentionMs` defaults to 7 days
 

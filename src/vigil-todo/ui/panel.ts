@@ -70,7 +70,8 @@ export function layoutRows(
     if (used >= inflightCap) { hiddenInflight++; continue; }
     const running = jobs.all().find((j) => j.taskId === t.id && j.status === "running");
     const elapsed = running ? ` · ✶ ${formatElapsedCoarse(now - running.startedAt, cfg.elapsedGranularityMs)}` : "";
-    const retry = running ? ` · ↻ retry ${running.attempt}/${1 + cfg.retries}` : "";
+    // The denominator follows the job's own retry budget (per-job policy), not the config default.
+    const retry = running ? ` · ↻ retry ${running.attempt}/${1 + (running.maxRetries ?? cfg.retries)}` : "";
     const id = `◐ #${t.id}`;
     const suffixFull = `${elapsed}${retry}`;
     // When the row is very tight, drop the "·" separators before dropping the marker.

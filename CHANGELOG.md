@@ -1,10 +1,10 @@
 # Changelog
 
-## [0.6.0] - Unreleased
+## [0.6.0] - 2026-12-14
 
 ### Added
 
-- **Per-job retry policy on `bg_run` / `VigilTodoApi.startJob`**: `retries` (0-20, `0` = never retry a
+- **Per-job retry policy on `bg_run` / `VigilTodoApi.startJob`** (#32): `retries` (0-20, `0` = never retry a
   failure), `reverify` (`true` = a stale workspace may re-run this command, `false` = never,
   omitted = only `task.verify`), and `non_retryable_exit_codes` (terminal exit codes for this chain; it
   **replaces** the global list, `[]` opts out). The values are inherited by that chain's retries and its
@@ -14,12 +14,12 @@
 
 ### Fixed
 
-- **Auto-park no longer leaks sibling chains**: an automatic park (terminal exit, exhausted retries,
+- **Auto-park no longer leaks sibling chains** (#32): an automatic park (terminal exit, exhausted retries,
   respawn failure, reverify slot) now cancels the task's other running/backoff chains after committing
   the park, and never stamps `kill("self")` on the chain that triggered it (that would have swallowed the
   failure wake). A self-requested `bg_kill` while a sibling chain still runs records and keeps the task
   `in_progress`; external kills and unknown exit codes still park.
-- **Retry respawns keep their identity and policy**: `sweepRespawns` passes the original `label`
+- **Retry respawns keep their identity (#32) and policy**: `sweepRespawns` passes the original `label`
   (`reverify ` prefixed once for reverify jobs) plus `maxRetries` / `reverify` /
   `nonRetryableExitCodes` on every retry, so the label no longer degrades to a truncated command and
   attempt 2 still enforces the policy; the panel's `↻ retry N/M` denominator now follows the job's own
@@ -28,7 +28,7 @@
 ### Changed
 
 - **Stale workspaces are safe by default.** A successful job whose fingerprint is `stale` is re-run only
-  when `task.verify.command` exists (it runs that command) or the caller passed `reverify: true` (it runs
+  when `task.verify.command` exists (it runs that command) or the caller passed `reverify (#32): true` (it runs
   the job command). Otherwise the evidence is recorded, the task stays `in_progress`, and the wake offers
   `accept:"stale"` / `todo({action:"verify"})` instead of silently re-executing a possibly consuming
   command. Consuming commands should be started with `{ retries: 0, reverify: false }`.

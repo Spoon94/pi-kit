@@ -6,12 +6,15 @@ import type { SpawnRequest } from "../../shared/bg/spawn.js";
 import type { JobStore } from "../../shared/bg/store.js";
 import type { VigilConfig } from "../lib/config.js";
 import { projectFinal } from "./finalize.js";
+import { killTaskActiveChains } from "./chains.js";
 
 export interface SweepDeps {
   boards: BoardStore; jobs: JobStore; cfg: VigilConfig; now: number; sessionId: string;
   respawn(req: SpawnRequest): { ok: boolean };
   notify(note: string): void;
   isIdle(): boolean;
+  /** Cancels a chain (by root id or member id) with by:"self"; required so no auto-park leaks a sibling chain. */
+  kill(idOrRoot: string, by: "self" | "external"): void;
   /** Sync callback after this function modifies the board; the caller persists the snapshot (A1). */
   boardChanged?: () => void;
 }
@@ -80,12 +83,12 @@ export function sweepRespawns(d: SweepDeps): number {
       delete next.retryAt;
       d.jobs.put(next);
       dirty = true;
-      if (job.sessionId === d.sessionId) parkTask(d, job.taskId, "spawn failed");
+      if (job.sessionId === d.sessionId) parkTask(d, job.taskId, "spawn failed", job.rootId);
     } else if (dueReverify) {
       const cur = d.jobs.get(job.id)!;
       d.jobs.put({ ...cur, pendingReverify: false });     // quota exhausted/no slot ⇒ leave nothing pending
       dirty = true;
-      if (job.sessionId === d.sessionId) parkTask(d, job.taskId, "no free slot for reverify");
+      if (job.sessionId === d.sessionId) parkTask(d, job.taskId, "no free slot for reverify", job.rootId);
     }
   }
   if (dirty) d.jobs.save();
@@ -178,7 +181,7 @@ export function sweepAll(d: SweepDeps) {
 }
 
 /** Terminal path with no job record: park the bound task directly after failure. */
-function parkTask(d: SweepDeps, taskId: number | undefined, reason: string): void {
+function parkTask(d: SweepDeps, taskId: number | undefined, reason: string, excludeRootId?: string): void {
   if (taskId === undefined) return;
   const board = d.boards.get(d.sessionId);
   const idx = board.tasks.findIndex((t) => t.id === taskId);
@@ -192,6 +195,7 @@ function parkTask(d: SweepDeps, taskId: number | undefined, reason: string): voi
   };
   d.boards.commit(d.sessionId, { ...board, tasks });
   d.boardChanged?.();
+  killTaskActiveChains(taskId, d.jobs, d.kill, excludeRootId);   // no orphan sibling chain survives an auto-park
 }
 
 /** When taskRetentionMs > 0, clear completed/deleted via the same path as manual settled (§16.7.5). */

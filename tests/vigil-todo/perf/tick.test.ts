@@ -33,7 +33,7 @@ const build = (nTask: number, nJob: number): SweepDeps => {
     jobs.put(job);
   }
   return { boards, jobs, cfg: DEFAULTS, now: 1000, sessionId: "S",
-    respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true };
+    respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true, kill: () => {} };
 };
 
 const measure = (d: SweepDeps) => {

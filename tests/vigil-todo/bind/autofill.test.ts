@@ -23,7 +23,7 @@ const job = (o: Partial<Job> = {}): Job => ({
 beforeEach(() => {
   boards = createBoardStore(); jobs = createJobStore(mkdtempSync(join(tmpdir(), "{{SECRET_dzs7b2he}}")));
   const b = emptyBoard(); b.tasks = [task()]; b.nextId = 2; boards.commit("S", b);
-  deps = { boards, jobs, cfg: DEFAULTS, now: 300, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {} };
+  deps = { boards, jobs, cfg: DEFAULTS, now: 300, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {}, kill: () => {} };
 });
 
 describe("per-job retry policy (Q1/Q2)", () => {
@@ -31,7 +31,7 @@ describe("per-job retry policy (Q1/Q2)", () => {
   const reset = (): void => {
     boards = createBoardStore(); jobs = createJobStore(mkdtempSync(join(tmpdir(), "vigil-af-")));
     const b = emptyBoard(); b.tasks = [task()]; b.nextId = 2; boards.commit("S", b);
-    deps = { boards, jobs, cfg: DEFAULTS, now: 300, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {} };
+    deps = { boards, jobs, cfg: DEFAULTS, now: 300, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {}, kill: () => {} };
   };
   const taskRow = () => boards.get("S").tasks[0];
 
@@ -301,5 +301,76 @@ describe("reverify branch boundedness (§5.2.1 / BLOCKER)", () => {
     expect(ids).toHaveLength(5);
     expect(autofillJob("RV", deps).action).toBe("retry");
     expect(jobs.get("RV")?.retryAt).toBeDefined();
+  });
+});
+
+describe("auto-park kills sibling chains (Q4/Q5)", () => {
+  const rootB = (o: Partial<Job> = {}): Job => job({
+    id: "B1", rootId: "B", label: "sibling", command: "sleep 10", status: "running",
+    exitCode: null, exitCodeKnown: false, endedAt: null, taskId: 1, sessionId: "S", ...o,
+  });
+
+  it("Q4 a terminal exit kills the sibling chain but not the chain that triggered the park", () => {
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({ status: "failed", exitCode: 10, nonRetryableExitCodes: [10], endedAt: 250 }));
+    jobs.put(rootB());
+    const r = autofillJob("A", deps);
+    expect(r.action).toBe("parked");
+    expect(killed).toEqual(["B"]);                       // sibling only
+    expect(killed).not.toContain("A");                   // self-kill would suppress the failure wake (R6-5)
+    expect(jobs.get("B1")?.kill).toBeUndefined();        // the stub does not mutate; real kill is covered by Q9
+    expect(boards.get("S").tasks[0].status).toBe("parked");
+  });
+
+  it("Q4 a backoff sibling (retryAt) is killed too; purged chains are ignored", () => {
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({ status: "failed", exitCode: 1, attempt: 6 }));   // exhausted ⇒ park
+    jobs.put(rootB({ status: "failed", retryAt: 999 }));
+    jobs.put(rootB({ id: "P1", rootId: "P", purged: true }));
+    autofillJob("A", deps);
+    expect(killed).toEqual(["B"]);
+  });
+
+  it("Q5 a self kill while a sibling runs records instead of parking", () => {
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({ status: "killed", exitCode: null, exitCodeKnown: false, kill: { requestedBy: "self", at: 250 } }));
+    jobs.put(rootB());
+    const r = autofillJob("A", deps);
+    expect(r.action).toBe("recorded");
+    expect(boards.get("S").tasks[0].status).toBe("in_progress");
+    expect(killed).toEqual([]);                          // the sibling keeps running
+    expect(jobs.get("B1")?.kill).toBeUndefined();
+  });
+
+  it("Q5 a self kill with no sibling still parks the task", () => {
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({ status: "killed", exitCode: null, exitCodeKnown: false, kill: { requestedBy: "self", at: 250 } }));
+    const r = autofillJob("A", deps);
+    expect(r.action).toBe("parked");
+    expect(r.reason).toBe("killed");
+    expect(killed).toEqual([]);
+  });
+
+  it("Q5 an external kill parks and kills the running sibling", () => {
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({ status: "killed", exitCode: null, exitCodeKnown: false, kill: { requestedBy: "external", at: 250 } }));
+    jobs.put(rootB());
+    expect(autofillJob("A", deps).action).toBe("parked");
+    expect(killed).toEqual(["B"]);
+    expect(boards.get("S").tasks[0].status).toBe("parked");
+  });
+
+  it("Q5 an unknown exit code parks and kills the sibling", () => {
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({ status: "failed", exitCode: null, exitCodeKnown: false, endedAt: 250 }));
+    jobs.put(rootB());
+    expect(autofillJob("A", deps).action).toBe("parked");
+    expect(killed).toEqual(["B"]);
   });
 });

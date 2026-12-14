@@ -31,7 +31,7 @@ const build = (nTask: number, nJob: number): SweepDeps => {
     jobs.put(job);
   }
   return { boards, jobs, cfg: DEFAULTS, now: 1000, sessionId: "S",
-    respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true };
+    respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true, kill: () => {} };
 };
 
 it("F123 idle sweepAll fixed overhead < 1ms (50/20, 200/100, 200/300; P3 baseline)", () => {

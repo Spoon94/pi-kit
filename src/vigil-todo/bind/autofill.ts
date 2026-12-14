@@ -9,11 +9,14 @@ import type { VigilConfig } from "../lib/config.js";
 import { classifyOverlap, verdictAt } from "../lib/fingerprint.js";
 import { sanitizeTerminalText } from "../lib/sanitize.js";
 import { tailLines } from "../lib/tail.js";
+import { activeTaskRoots, killTaskActiveChains } from "./chains.js";
 
 export interface AutofillDeps {
   boards: BoardStore; jobs: JobStore; cfg: VigilConfig; now: number; sessionId: string;
   respawn(req: SpawnRequest): { ok: boolean; error?: string };
   notify(note: string): void;
+  /** Cancels a chain (by root id or member id) with by:"self"; required so no auto-park leaks a sibling chain. */
+  kill(idOrRoot: string, by: "self" | "external"): void;
 }
 export type AutofillAction = "completed" | "parked" | "retry" | "reverify" | "recorded";
 
@@ -62,6 +65,13 @@ export function autofillJob(jobId: string, d: AutofillDeps): { action: AutofillA
     next.status = "parked"; next.statusSince = d.now;
     next.park = { reason, at: d.now, from: task.status };
   };
+  // Every auto-park commits first, then kills the task's other active chains (never job.rootId:
+  // a self-kill would set trigger:"self" and swallow this failure's wake, R6-5).
+  const parkAndKillSiblings = (reason: string) => {
+    const res = commit((t) => park(t, reason), "parked", reason);
+    killTaskActiveChains(task.id, d.jobs, d.kill, job.rootId);
+    return res;
+  };
 
   // Human first: if the task is no longer in_progress at autofill ⇒ record evidence only, never change status/retry/park
   if (humanFirst) return commit(() => {}, "recorded");
@@ -81,12 +91,19 @@ export function autofillJob(jobId: string, d: AutofillDeps): { action: AutofillA
     const reason = terminal
       ? `failed with terminal exit ${job.exitCode}${ev.note ? ` · ${ev.note}` : ""}`
       : `failed after ${job.attempt} attempts${ev.note ? ` · ${ev.note}` : ""}`;
-    return commit((t) => park(t, reason), "parked", reason);
+    return parkAndKillSiblings(reason);
   }
 
   if (job.status === "killed" || !job.exitCodeKnown) {
+    // A self-requested kill (bg_kill) while a sibling chain still runs is chain cancellation, not a
+    // task failure: keep the task in_progress and leave the sibling alone. External kills and
+    // unknown exits still park (an unexpected disappearance must not be masked).
+    if (job.status === "killed" && job.kill?.requestedBy === "self"
+      && activeTaskRoots(task.id, d.jobs, job.rootId).length > 0) {
+      return commit(() => {}, "recorded");
+    }
     const reason = job.status === "killed" ? "killed" : "exit code unknown; reverify required";
-    return commit((t) => park(t, reason), "parked", reason);
+    return parkAndKillSiblings(reason);
   }
 
   // ok === true
@@ -109,11 +126,9 @@ export function autofillJob(jobId: string, d: AutofillDeps): { action: AutofillA
         if (root) d.jobs.put({ ...root, pendingReverify: true });
         return commit(() => {}, "reverify");
       }
-      const reason = "no free slot for reverify";
-      return commit((t) => park(t, reason), "parked", reason);
+      return parkAndKillSiblings("no free slot for reverify");
     }
-    const reason = "workspace kept changing; evidence unverified";
-    return commit((t) => park(t, reason), "parked", reason);
+    return parkAndKillSiblings("workspace kept changing; evidence unverified");
   }
 
   if (task.verifyChanged) return commit(() => {}, "recorded");

@@ -40,7 +40,7 @@ it("Real job → autofill → finalize → project → deliver (F4/F6/F72 closed
   mon.clearAll();
 
   const deps = { boards, jobs, cfg: DEFAULTS, now: Date.now(), sessionId: "S",
-    respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true };
+    respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true, kill: () => {} };
   // Non-git directory ⇒ fp unknown ⇒ still auto-completes (F35)
   expect(autofillJob(exited.id, deps).action).toBe("completed");
   finalizeAndProject(exited.rootId, jobs, boards, "S", Date.now(), "done", true);

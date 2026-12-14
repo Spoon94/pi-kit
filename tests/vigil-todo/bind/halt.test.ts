@@ -86,7 +86,7 @@ it("while halted, sweepRespawns does not respawn (resurrection guard)", () => {
   jobs.put(j("A", { status: "failed", exitCode: 1, endedAt: 2, retryAt: 100 }));
   halt(d);
   let calls = 0;
-  const sd = { boards, jobs, cfg: DEFAULTS, now: 2000, sessionId: "S", respawn: () => { calls++; return { ok: true }; }, notify: () => {}, isIdle: () => true };
+  const sd = { boards, jobs, cfg: DEFAULTS, now: 2000, sessionId: "S", respawn: () => { calls++; return { ok: true }; }, notify: () => {}, isIdle: () => true, kill: () => {} };
   expect(sweepRespawns(sd)).toBe(0);
   expect(calls).toBe(0);
 });
@@ -94,7 +94,7 @@ it("while halted, sweepRespawns does not respawn (resurrection guard)", () => {
 it("while halted, catchUpScan is empty (resurrection guard)", () => {
   jobs.put(j("A", { status: "completed", exitCode: 0, endedAt: 2, finalized: true, evidenceApplied: true, notifyState: "sent", notifySentAt: 0 }));
   halt(d);
-  expect(catchUpScan({ boards, jobs, cfg: DEFAULTS, now: 900_000, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true })).toEqual([]);
+  expect(catchUpScan({ boards, jobs, cfg: DEFAULTS, now: 900_000, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true, kill: () => {} })).toEqual([]);
 });
 
 it("resume clears halted but does not reset turnsUsed (must not bypass the fuse)", () => {

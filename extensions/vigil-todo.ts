@@ -315,7 +315,7 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     if (job.fpEnd === undefined) job.fpEnd = fpEndFor(job);
     jobs.put(job);
     jobs.save();
-    const deps: AutofillDeps = { boards, jobs, cfg: getCfg(), now: Date.now(), sessionId: sid, respawn: spawnChain, notify };
+    const deps: AutofillDeps = { boards, jobs, cfg: getCfg(), now: Date.now(), sessionId: sid, respawn: spawnChain, notify, kill: killJob };
     autofillJob(job.id, deps);
     finalizeTerminated();
     runSweep(false);                         // the exit path uses the 250ms merge window; catch-up must not run ahead
@@ -394,7 +394,7 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     const cfg = getCfg();
     const d: SweepDeps = {
       boards, jobs, cfg, now: Date.now(), sessionId: sid, respawn: spawnChain,
-      notify: sweepNotify, isIdle: idleNow,
+      notify: sweepNotify, isIdle: idleNow, kill: killJob,
     };
     sweepAll(d);
     finalizeTerminated();
@@ -945,7 +945,7 @@ export default function vigilTodo(pi: ExtensionAPI): void {
         batch(() => {
           const retained = applyRetention({
             boards, jobs, cfg: getCfg(), now: Date.now(), sessionId: sid, respawn: spawnChain,
-            notify: sweepNotify, isIdle: idleNow,
+            notify: sweepNotify, isIdle: idleNow, kill: killJob,
           });
           if (retained > 0) { persistIfChanged(); refreshOverlay(); }
         });

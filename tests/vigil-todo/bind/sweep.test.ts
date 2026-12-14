@@ -25,7 +25,7 @@ beforeEach(() => {
   const b = emptyBoard();
   b.tasks = [{ id: 1, subject: "a", status: "in_progress", inProgressSince: 0 }];
   b.nextId = 2; boards.commit("S", b);
-  d = { boards, jobs, cfg: DEFAULTS, now: 1000, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true };
+  d = { boards, jobs, cfg: DEFAULTS, now: 1000, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true, kill: () => {} };
 });
 
 it("retryAt due immediately respawns (F45)", () => {
@@ -331,4 +331,16 @@ it("Q3/Q6 a recovered pendingReverify with reverify:false is cleared without res
   expect(sweepRespawns(d)).toBe(0);
   expect(calls).toBe(0);
   expect(jobs.get("R")?.pendingReverify).toBe(false);
+});
+
+it("Q4 an auto-park from sweep kills the sibling chains, not the chain that failed", () => {
+  const killed: string[] = [];
+  d.kill = (id) => { killed.push(id); };
+  d.respawn = () => ({ ok: false });                                 // spawn failure ⇒ auto-park
+  jobs.put(j("R", { retryAt: 500 }));
+  jobs.put(j("B1", { rootId: "B", status: "running", exitCode: null, exitCodeKnown: false, endedAt: null }));
+  sweepRespawns(d);
+  expect(boards.get("S").tasks[0].status).toBe("parked");
+  expect(killed).toEqual(["B"]);
+  expect(jobs.get("R")?.kill).toBeUndefined();
 });

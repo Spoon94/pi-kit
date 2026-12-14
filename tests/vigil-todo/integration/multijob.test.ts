@@ -56,7 +56,7 @@ it("One todo with 3 real jobs: parallel, independent logs, one merged delivery, 
   expect(readFileSync(exited[2].logPath, "utf8").trim()).toBe("C");
 
   const deps = { boards, jobs, cfg: DEFAULTS, now: Date.now(), sessionId: "S",
-    respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true };
+    respawn: () => ({ ok: true }), notify: () => {}, isIdle: () => true, kill: () => {} };
   const actions = exited.map((j) => autofillJob(j.id, deps).action);
   expect(actions[0]).toBe("completed");
   expect(actions.slice(1)).toEqual(["recorded", "recorded"]);   // Already completed; status no longer changes

@@ -46,11 +46,25 @@ export function sweepRespawns(d: SweepDeps): number {
     const lastAttempt = dueReverify
       ? d.jobs.all().filter((j) => j.rootId === job.rootId).reduce((m, j) => Math.max(m, j.attempt), job.attempt)
       : job.attempt;
+    const task = job.taskId === undefined ? undefined : d.boards.get(d.sessionId).tasks.find((t) => t.id === job.taskId);
+    // A recovered pendingReverify was only ever set when reverify was authorized (autofill decided it
+    // then), so the recovery uses task.verify ?? job.command; `reverify: false` clears the flag instead.
+    const reverifyCmd = task?.verify?.command ?? job.command;
+    if (dueReverify && job.reverify === false) {
+      const cur = d.jobs.get(job.id)!;
+      d.jobs.put({ ...cur, pendingReverify: false });
+      dirty = true;
+      continue;
+    }
+    const policy = {
+      maxRetries: job.maxRetries, reverify: job.reverify, nonRetryableExitCodes: job.nonRetryableExitCodes,
+    };
     const req: SpawnRequest = dueReverify
-      ? { command: job.command, cwd: job.cwd, taskId: job.taskId, sessionId: job.sessionId,
-          rootId: job.rootId, retryOf: job.id, attempt: lastAttempt, staleReverifyOf: job.id }
+      ? { command: reverifyCmd!, cwd: job.cwd, taskId: job.taskId, sessionId: job.sessionId,
+          rootId: job.rootId, retryOf: job.id, attempt: lastAttempt, staleReverifyOf: job.id,
+          label: job.label.startsWith("reverify ") ? job.label : `reverify ${job.label}`, ...policy }
       : { command: job.command, cwd: job.cwd, taskId: job.taskId, sessionId: job.sessionId,
-          rootId: job.rootId, retryOf: job.id, attempt: job.attempt + 1 };
+          rootId: job.rootId, retryOf: job.id, attempt: job.attempt + 1, label: job.label, ...policy };
     const r = d.respawn(req);
     if (r.ok) {
       const cur = d.jobs.get(job.id)!;

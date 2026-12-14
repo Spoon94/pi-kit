@@ -305,3 +305,30 @@ it("after delivery failure, the single timer catches up after 10min (F76)", () =
   jobs.put(j("R", { finalized: true, evidenceApplied: true, notifyState: "sent", notifySentAt: 1000 }));
   expect(catchUpScan({ ...d, now: 1000 + DEFAULTS.notifyRetryMs + 1 })).toEqual(["R"]);
 });
+
+it("Q6 sweepRespawns preserves label and the per-job policy on retries and reverify", () => {
+  const seen: any[] = [];
+  d.respawn = (req) => { seen.push(req); return { ok: true }; };
+  jobs.put(j("R", { retryAt: 500, maxRetries: 0, reverify: false, nonRetryableExitCodes: [9], label: "deploy" }));
+  sweepRespawns(d);
+  expect(seen[0].label).toBe("deploy");
+  expect(seen[0].maxRetries).toBe(0);
+  expect(seen[0].reverify).toBe(false);
+  expect(seen[0].nonRetryableExitCodes).toEqual([9]);
+
+  jobs.put(j("R2", { status: "completed", exitCode: 0, pendingReverify: true, maxRetries: 1, label: "reverify build" }));
+  const before = seen.length;
+  sweepRespawns({ ...d, now: 2000 });
+  const reverify = seen.slice(before).find((r) => r.staleReverifyOf === "R2");
+  expect(reverify?.label).toBe("reverify build");                 // prefix at most once
+  expect(reverify?.maxRetries).toBe(1);
+});
+
+it("Q3/Q6 a recovered pendingReverify with reverify:false is cleared without respawning", () => {
+  let calls = 0;
+  d.respawn = () => { calls++; return { ok: true }; };
+  jobs.put(j("R", { status: "completed", exitCode: 0, pendingReverify: true, reverify: false, fpVerdict: "stale" }));
+  expect(sweepRespawns(d)).toBe(0);
+  expect(calls).toBe(0);
+  expect(jobs.get("R")?.pendingReverify).toBe(false);
+});

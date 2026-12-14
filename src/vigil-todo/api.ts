@@ -21,6 +21,12 @@ export interface StartJobInput {
   command: string;
   taskId?: number;
   label?: string;
+  /** Per-job retry budget (0-20); 0 = never retry a failure. */
+  retries?: number;
+  /** true = a stale workspace may re-run this command; false = never; omit = only task.verify is re-run. */
+  reverify?: boolean;
+  /** Exit codes that are terminal for this job (replaces the global list; [] opts out). */
+  nonRetryableExitCodes?: number[];
 }
 
 export interface VigilTodoApi {

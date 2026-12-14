@@ -597,3 +597,26 @@ it("C10b a scope clear still reports skipped active jobs without the ids hint", 
   expect(r.content[0].text).toContain("skipped (active jobs): #1");
   expect(r.content[0].text).not.toContain("force:true");
 });
+
+it("Q7 bg_run validates the three policy parameters and forwards them", async () => {
+  const b = emptyBoard();
+  b.tasks = [{ id: 1, subject: "policy", status: "pending" }];
+  b.nextId = 2;
+  const seen: any[] = [];
+  const deps = toolDeps(b, { spawn: (req) => { seen.push(req); return { ok: true, jobId: "bg_p" }; } });
+  const tool = createBgRunTool(deps);
+  for (const bad of [{ retries: -1 }, { retries: 21 }, { retries: 1.5 }, { reverify: "yes" },
+    { non_retryable_exit_codes: [0] }, { non_retryable_exit_codes: [256] }, { non_retryable_exit_codes: [1.5] },
+    { non_retryable_exit_codes: Array.from({ length: 65 }, (_, i) => (i % 255) + 1) }]) {
+    const r = await tool.execute({ command: "true", task_id: 1, ...bad });
+    expect(r.isError, JSON.stringify(bad)).toBe(true);
+    expect(r.content[0].text).toMatch(/^Error:/);
+  }
+  expect(seen).toHaveLength(0);                                  // nothing was spawned
+
+  const ok = await tool.execute({ command: "true", task_id: 1, retries: 0, reverify: false, non_retryable_exit_codes: [3, 3, 10] });
+  expect(ok.isError).toBeFalsy();
+  expect(seen[0].maxRetries).toBe(0);
+  expect(seen[0].reverify).toBe(false);
+  expect(seen[0].nonRetryableExitCodes).toEqual([3, 10]);         // deduplicated
+});

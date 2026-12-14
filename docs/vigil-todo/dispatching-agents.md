@@ -45,7 +45,21 @@ Because the report file persists, re-running the same command after the watcher 
 
 ## 5. fp:stale is expected for this kind of job
 
-Sub-agents modify files, so `fpStart` differs from `fpEnd` ⇒ `fp:stale` is normal, not a fault. Set `task.verify.command` (a real test suite) on the task; autofill triggers a reverify and runs that command for real, confirming completion with evidence instead of a fingerprint. Intended changes may also be explicitly waived with `accept:"stale"`.
+Sub-agents modify files, so `fpStart` differs from `fpEnd` ⇒ `fp:stale` is normal, not a fault. Set `task.verify.command` (a real test suite) on the task; autofill triggers a reverify and runs that command for real, confirming completion with evidence instead of a fingerprint. Without `task.verify`, a stale successful job is **not** re-run: the evidence is recorded and the wake offers `accept:"stale"` or `todo({action:"verify"})`. Intended changes may also be explicitly waived with `accept:"stale"`.
+
+### Consuming commands must opt out of retries
+
+A consuming command (`hao wait`, a deploy script, anything that must run exactly once) must be started
+with its policy pinned:
+
+```ts
+bg_run({ task_id, command: "hao wait ...", retries: 0, reverify: false })
+```
+
+`retries: 0` parks on the first non-zero exit instead of re-running the command up to `retries` times, and
+`reverify: false` forbids the stale-workspace reverify from re-executing it. Also list the command's
+"consumed" exit codes in `non_retryable_exit_codes` (e.g. `[10]` for `hao wait` timeouts) so they never
+trigger a retry. Use `reverify: true` only for commands that are genuinely idempotent verifiers.
 
 ## In-process orchestrators
 

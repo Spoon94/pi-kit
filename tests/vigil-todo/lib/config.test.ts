@@ -149,3 +149,13 @@ it("F197 breathing config: defaults, bounds and enum fallback", async () => {
   expect(resolveConfig({ file: { breathingMs: 100 } }).breathingMs).toBe(100);
   expect(resolveConfig({ file: { breathingMs: 2000 } }).breathingMs).toBe(2000);
 });
+
+it("Q2 nonRetryableExitCodes defaults to [2,126,127] and accepts an explicit empty list", () => {
+  expect(DEFAULTS.nonRetryableExitCodes).toEqual([2, 126, 127]);
+  expect(resolveConfig({}).nonRetryableExitCodes).toEqual([2, 126, 127]);
+  expect(resolveConfig({ file: { nonRetryableExitCodes: [] } }).nonRetryableExitCodes).toEqual([]);
+  expect(resolveConfig({ file: { nonRetryableExitCodes: [10, 20] } }).nonRetryableExitCodes).toEqual([10, 20]);
+  expect(resolveConfig({ file: { nonRetryableExitCodes: [0] } }).nonRetryableExitCodes).toEqual([2, 126, 127]);
+  expect(resolveConfig({ file: { nonRetryableExitCodes: [256] } }).nonRetryableExitCodes).toEqual([2, 126, 127]);
+  expect(resolveConfig({ file: { retryDelaysMs: [] } }).retryDelaysMs).toEqual(DEFAULTS.retryDelaysMs);   // still rejected
+});

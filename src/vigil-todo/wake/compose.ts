@@ -47,7 +47,7 @@ export function composeWake(roots: string[], board: BoardState, jobs: JobStore, 
     const elapsed = formatElapsed((j.endedAt ?? Date.now()) - j.startedAt);
     const core = [`[vigil-todo] #${j.taskId ?? "?"} ${label} ${tag} exit ${j.exitCode ?? "?"} · ${elapsed} (${root.id}) ${fpReason(j)}`];
     if (root.finalResult && !root.finalResult.ok) core.push(`  ${sanitizeTerminalText(root.finalResult.note)}`);
-    if (j.fpVerdict === "stale" && task?.status === "parked") {
+    if (j.fpVerdict === "stale" && (task?.status === "parked" || task?.status === "in_progress")) {
       core.push(`  → todo({action:"update", id:${j.taskId}, status:"completed", accept:"stale"})`);
       core.push(`    todo({action:"verify", id:${j.taskId}})`);
     }

@@ -10,6 +10,9 @@ export interface SpawnRequest {
   /** Caller-provided clock so the job start and its task's inProgressSince come from one sample. */
   now?: number;
   owner?: Job["owner"];
+  maxRetries?: number;
+  reverify?: boolean;
+  nonRetryableExitCodes?: number[];
 }
 
 export type SpawnResult =
@@ -56,6 +59,7 @@ export interface JobRecordInput {
   startedAt: number; startStamp?: string; label?: string;
   fpStart?: string; rootId?: string; retryOf?: string; attempt?: number; staleReverifyOf?: string;
   taskId?: number; sessionId?: string; owner?: Job["owner"];
+  maxRetries?: number; reverify?: boolean; nonRetryableExitCodes?: number[];
 }
 
 /** Single Job constructor: spawned jobs and relay-bg takeovers must produce identical records. */
@@ -70,6 +74,9 @@ export function buildJobRecord(i: JobRecordInput): Job {
     rootId: i.rootId ?? i.id, retryOf: i.retryOf, attempt: i.attempt ?? 1,
     staleReverifyOf: i.staleReverifyOf,
     taskId: i.taskId, sessionId: i.sessionId, owner: i.owner,
+    // Copied so a caller cannot mutate a stored record through its own array.
+    maxRetries: i.maxRetries, reverify: i.reverify,
+    nonRetryableExitCodes: i.nonRetryableExitCodes ? [...i.nonRetryableExitCodes] : undefined,
     evidenceApplied: false, notifyState: "pending",
   };
 }
@@ -93,6 +100,7 @@ export function spawnJob(req: SpawnRequest, dir: string, now: number): SpawnResu
       startedAt: req.now ?? now, label: req.label, fpStart: req.fpStart, rootId: req.rootId,
       retryOf: req.retryOf, attempt: req.attempt, staleReverifyOf: req.staleReverifyOf,
       taskId: req.taskId, sessionId: req.sessionId, owner: req.owner,
+      maxRetries: req.maxRetries, reverify: req.reverify, nonRetryableExitCodes: req.nonRetryableExitCodes,
     });
     spawned.set(id, child);
     return { ok: true, job, child };

@@ -1,5 +1,6 @@
 export interface VigilConfig {
   wipLimit: number; retries: number; retryDelaysMs: number[]; staleReverify: number;
+  nonRetryableExitCodes: number[];
   maxTurns: number; maxConcurrentJobs: number; completedTtlMs: number;
   taskRetentionMs: number;
   tailLines: number; maxTailBytes: number; maxWidgetLines: number; collapseKey: string;
@@ -15,6 +16,7 @@ export interface VigilConfig {
 export const DEFAULTS: VigilConfig = {
   wipLimit: 1, retries: 5,
   retryDelaysMs: [0, 30_000, 120_000, 300_000, 600_000], staleReverify: 1,
+  nonRetryableExitCodes: [2, 126, 127],
   maxTurns: 50, maxConcurrentJobs: 10, completedTtlMs: 7 * 24 * 3600_000,
   taskRetentionMs: 7 * 24 * 3600_000,
   tailLines: 20, maxTailBytes: 8192, maxWidgetLines: 9, collapseKey: "ctrl+shift+t",
@@ -30,11 +32,12 @@ export const DEFAULTS: VigilConfig = {
 type Bag = Record<string, unknown>;
 const isBag = (v: unknown): v is Bag => typeof v === "object" && v !== null && !Array.isArray(v);
 
-export const CONFIG_KEYS: Record<keyof VigilConfig, { type: "int" | "int[]" | "string"; min?: number; max?: number; reload: boolean; default: unknown; allowed?: readonly string[] }> = {
+export const CONFIG_KEYS: Record<keyof VigilConfig, { type: "int" | "int[]" | "string"; min?: number; max?: number; reload: boolean; default: unknown; allowed?: readonly string[]; allowEmpty?: boolean }> = {
   wipLimit: { type: "int", min: 1, max: 100, reload: false, default: DEFAULTS.wipLimit },
   retries: { type: "int", min: 0, max: 20, reload: false, default: DEFAULTS.retries },
   retryDelaysMs: { type: "int[]", min: 0, max: 3_600_000, reload: false, default: DEFAULTS.retryDelaysMs },
   staleReverify: { type: "int", min: 0, max: 10, reload: false, default: DEFAULTS.staleReverify },
+  nonRetryableExitCodes: { type: "int[]", min: 1, max: 255, allowEmpty: true, reload: false, default: DEFAULTS.nonRetryableExitCodes },
   maxTurns: { type: "int", min: 1, max: 10_000, reload: false, default: DEFAULTS.maxTurns },
   maxConcurrentJobs: { type: "int", min: 1, max: 200, reload: false, default: DEFAULTS.maxConcurrentJobs },
   completedTtlMs: { type: "int", min: 1, max: 365 * 24 * 3600_000, reload: false, default: DEFAULTS.completedTtlMs },
@@ -69,7 +72,8 @@ export function resolveConfig(s: { file?: unknown; settings?: unknown; legacy?: 
       if (v !== undefined) (out as unknown as Bag)[k] = v;
     } else if (meta.type === "int[]") {
       const arr = pick(k as keyof VigilConfig);
-      if (Array.isArray(arr) && arr.length > 0
+      const lenOk = (arr as unknown[] | undefined)?.length ? true : meta.allowEmpty === true;
+      if (Array.isArray(arr) && lenOk
         && arr.every((d) => posInt(d, meta.min ?? 0, meta.max) !== undefined)) {
         (out as unknown as Bag)[k] = arr as number[];
       }

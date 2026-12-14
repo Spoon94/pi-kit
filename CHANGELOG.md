@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.6.0] - Unreleased
+
+### Added
+
+- **Per-job retry policy on `bg_run` / `VigilTodoApi.startJob`**: `retries` (0-20, `0` = never retry a
+  failure), `reverify` (`true` = a stale workspace may re-run this command, `false` = never,
+  omitted = only `task.verify`), and `non_retryable_exit_codes` (terminal exit codes for this chain; it
+  **replaces** the global list, `[]` opts out). The values are inherited by that chain's retries and its
+  reverify job.
+- **`nonRetryableExitCodes` config key** (default `[2, 126, 127]`): deterministic shell errors no longer
+  burn the retry budget (and no longer re-run a consuming command five times).
+
+### Changed
+
+- **Stale workspaces are safe by default.** A successful job whose fingerprint is `stale` is re-run only
+  when `task.verify.command` exists (it runs that command) or the caller passed `reverify: true` (it runs
+  the job command). Otherwise the evidence is recorded, the task stays `in_progress`, and the wake offers
+  `accept:"stale"` / `todo({action:"verify"})` instead of silently re-executing a possibly consuming
+  command. Consuming commands should be started with `{ retries: 0, reverify: false }`.
+
 ## [0.5.0] - 2026-12-07
 
 ### Changed

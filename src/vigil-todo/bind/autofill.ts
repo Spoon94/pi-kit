@@ -17,6 +17,9 @@ export interface AutofillDeps {
 }
 export type AutofillAction = "completed" | "parked" | "retry" | "reverify" | "recorded";
 
+/** One "reverify " prefix at most, however many times a chain is re-verified. */
+const reverifyLabel = (label: string): string => (label.startsWith("reverify ") ? label : `reverify ${label}`);
+
 export function autofillJob(jobId: string, d: AutofillDeps): { action: AutofillAction; reason?: string } {
   const job = d.jobs.get(jobId);
   if (!job) return { action: "recorded" };
@@ -63,14 +66,21 @@ export function autofillJob(jobId: string, d: AutofillDeps): { action: AutofillA
   // Human first: if the task is no longer in_progress at autofill ⇒ record evidence only, never change status/retry/park
   if (humanFirst) return commit(() => {}, "recorded");
 
+  // Per-job policy (set at spawn and inherited by retries/reverify jobs), else the global defaults.
+  const maxRetries = job.maxRetries ?? d.cfg.retries;
+  const terminalCodes = job.nonRetryableExitCodes ?? d.cfg.nonRetryableExitCodes;
+
   if (job.status === "failed" && job.exitCodeKnown && job.exitCode !== 0) {
     recordFailure(task, { exitCode: job.exitCode, ref: job.id, at: d.now, note: ev.note });
-    if (canRetry(job, d.jobs, d.cfg.retries)) {
+    const terminal = job.exitCode !== null && terminalCodes.includes(job.exitCode);
+    if (!terminal && canRetry(job, d.jobs, maxRetries)) {
       const delay = retryDelayMs(job.attempt, d.cfg.retryDelaysMs);
       d.jobs.put({ ...d.jobs.get(job.id)!, retryAt: d.now + delay });
       return commit(() => {}, "retry");
     }
-    const reason = `failed after ${job.attempt} attempts${ev.note ? ` · ${ev.note}` : ""}`;
+    const reason = terminal
+      ? `failed with terminal exit ${job.exitCode}${ev.note ? ` · ${ev.note}` : ""}`
+      : `failed after ${job.attempt} attempts${ev.note ? ` · ${ev.note}` : ""}`;
     return commit((t) => park(t, reason), "parked", reason);
   }
 
@@ -81,12 +91,18 @@ export function autofillJob(jobId: string, d: AutofillDeps): { action: AutofillA
 
   // ok === true
   if (fp === "stale") {
-    if (canReverify(job, d.jobs, d.cfg.staleReverify, d.cfg.retries)) {
-      const command = task.verify?.command ?? job.command;
+    // Safe by default (§32): only a configured verify command is re-run. The job's own command is
+    // re-run only when the caller declared it idempotent with reverify:true, and reverify:false
+    // suppresses even task.verify.
+    const verifyCmd = task.verify?.command;
+    const command = job.reverify === true ? (verifyCmd ?? job.command) : verifyCmd;
+    if (job.reverify === false || command === undefined) return commit(() => {}, "recorded");
+    if (canReverify(job, d.jobs, d.cfg.staleReverify, maxRetries)) {
       const r = d.respawn({
         command, cwd: job.cwd, taskId: job.taskId, sessionId: job.sessionId,
         rootId: job.rootId, retryOf: job.id, attempt: job.attempt, staleReverifyOf: job.id,
-        label: `reverify ${job.label}`,
+        label: reverifyLabel(job.label),
+        maxRetries: job.maxRetries, reverify: job.reverify, nonRetryableExitCodes: job.nonRetryableExitCodes,
       });
       if (r.ok) {
         const root = d.jobs.get(job.rootId);

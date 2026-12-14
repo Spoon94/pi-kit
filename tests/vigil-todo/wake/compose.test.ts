@@ -156,3 +156,12 @@ it("F163 wake messages keep the exact elapsed form (3m12s), coarse display does 
   expect(text).toContain("3m12s");
   expect(text).not.toContain("3m ");
 });
+
+it("Q3 a stale in_progress task is offered accept:\"stale\" / verify in the wake", () => {
+  const jobs = createJobStore(mkdtempSync(join(tmpdir(), "vigil-wake-")));
+  jobs.put(j({ fpVerdict: "stale", finalResult: { ok: true, note: "recorded", trigger: "external", at: 2 } }));
+  const b = emptyBoard(); b.tasks = [{ id: 1, subject: "watch", status: "in_progress" }];
+  const text = composeWake(["R"], b, jobs, DEFAULTS, undefined);
+  expect(text).toContain('accept:"stale"');
+  expect(text).toContain('action:"verify"');
+});

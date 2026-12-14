@@ -29,7 +29,7 @@ Modes (`onboardingPrompt`): `live` (default) = base sentence + first-run message
 | Tool | Purpose |
 |---|---|
 | `todo` | `create` / `update` / `list` / `get` / `delete` / `clear` / `verify` |
-| `bg_run` | Start a background job bound to `task_id` (optional only when exactly one `in_progress` task exists) |
+| `bg_run` | Start a background job bound to `task_id` (optional only when exactly one `in_progress` task exists). Per-job policy: `retries` (0-20), `reverify` (boolean), `non_retryable_exit_codes` (replaces the global list; `[]` opts out) |
 | `bg_list` | List job status and exit codes |
 | `bg_kill` | Cancel an entire retry chain (accepts rootId or any id in the chain) |
 

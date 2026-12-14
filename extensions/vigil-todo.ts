@@ -688,7 +688,11 @@ export default function vigilTodo(pi: ExtensionAPI): void {
         return { ok: true, data: { taskId: task.id, task: task as never } };
       },
       async startJob(input: StartJobInput, ctx?: ExtensionContext): Promise<ApiResult<{ jobId: string; taskId: number }>> {
-        const r = await invokeTool("bg_run", { command: input.command, task_id: input.taskId, label: input.label }, ctx);
+        const r = await invokeTool("bg_run", {
+          command: input.command, task_id: input.taskId, label: input.label,
+          retries: input.retries, reverify: input.reverify,
+          non_retryable_exit_codes: input.nonRetryableExitCodes,
+        }, ctx);
         const err = firstError(r, "bg_run failed");
         if (err) return { ok: false, error: err };
         // Read the result (never a pre-call snapshot): the bound task carries the new job id.

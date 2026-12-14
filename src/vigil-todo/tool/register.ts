@@ -207,6 +207,30 @@ export function createBgRunTool(deps: ToolDeps, guidance: ToolGuidance = DEFAULT
         label = raw.label.trim();
         if (label.length > 500) return errResult("label too long (max 500)");
       }
+      // Per-job retry policy: validated here so the LLM tool and the programmatic API share one rule set.
+      let maxRetries: number | undefined;
+      if (raw.retries !== undefined) {
+        if (typeof raw.retries !== "number" || !Number.isSafeInteger(raw.retries) || raw.retries < 0 || raw.retries > 20) {
+          return errResult("retries must be a safe integer between 0 and 20");
+        }
+        maxRetries = raw.retries;
+      }
+      let reverify: boolean | undefined;
+      if (raw.reverify !== undefined) {
+        if (typeof raw.reverify !== "boolean") return errResult("reverify must be a boolean");
+        reverify = raw.reverify;
+      }
+      let nonRetryableExitCodes: number[] | undefined;
+      if (raw.non_retryable_exit_codes !== undefined) {
+        const codes = raw.non_retryable_exit_codes;
+        if (!Array.isArray(codes) || codes.length > 64) {
+          return errResult("non_retryable_exit_codes must be an array of at most 64 integers");
+        }
+        if (!codes.every((c) => typeof c === "number" && Number.isSafeInteger(c) && c >= 1 && c <= 255)) {
+          return errResult("non_retryable_exit_codes must contain integers between 1 and 255");
+        }
+        nonRetryableExitCodes = [...new Set(codes)];
+      }
       const state = deps.board();
       let taskId: number | undefined;
       if (raw.task_id !== undefined) {
@@ -238,6 +262,7 @@ export function createBgRunTool(deps: ToolDeps, guidance: ToolGuidance = DEFAULT
       const spawned = deps.spawn({
         command, label,
         cwd: deps.cwd(), taskId: task.id, sessionId: deps.sessionId(), now,
+        maxRetries, reverify, nonRetryableExitCodes,
       });
       if (!spawned.ok || !spawned.jobId) return errResult(spawned.error ?? "spawn failed");
       const boundElsewhere = state.tasks.find((t) => t.id !== task.id && (t.jobs ?? []).includes(spawned.jobId!));

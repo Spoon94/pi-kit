@@ -2003,3 +2003,35 @@ non-idempotent commands.
 | R10 | Abort | During the sync phase: kill + no job. After takeover: job keeps running |
 | R11 | Shutdown / reload / cwd switch | Sync-phase child reaped, timers cleared, spill logs removed, no `running` record; backgrounded job killed and persisted `killed` |
 | R12 | Coexistence & limits | Takeover jobs listed `(unbound)` in `bg_list` without seeding tasks; >64 KiB output spills and is cleaned; cwd switches keep prior-directory wakes |
+
+---
+
+## 32. Retry policy and safe stale reverify
+
+### 32.1 Problem
+
+`bg_run` assumed every command was idempotent. A consuming command (`hao wait`, a deploy script) was
+retried five times on exit 10/4, and a successful run whose fingerprint was `stale` re-executed
+`job.command` when no `task.verify` was configured — consuming the one-shot action twice.
+
+### 32.2 Rules
+
+| # | Rule |
+|---|---|
+| 1 | Three orthogonal per-job parameters: `retries` (safe int 0..20, default `cfg.retries`), `reverify` (boolean tri-state) and `non_retryable_exit_codes` (ints 1..255, ≤64, deduplicated). `bg_run` and `VigilTodoApi.startJob` share one validation path (`invokeTool`), so the API has no backdoor. |
+| 2 | The policy is stored on the job (`maxRetries`, `reverify`, `nonRetryableExitCodes`), inherited by that chain's failure retries and its reverify job, and survives crash recovery (`sweepRespawns`). `nonRetryableExitCodes` is shallow-copied at spawn. |
+| 3 | `nonRetryableExitCodes` config (default `[2, 126, 127]`) is **replaced** (not unioned) by a per-job list, so `[]` opts out. The `int[]` schema accepts an explicit empty array only for keys marked `allowEmpty` (`retryDelaysMs: []` stays invalid). |
+| 4 | A failure whose exit code is in the terminal list parks immediately (`failed with terminal exit N`, no `retryAt`); otherwise `maxRetries` bounds the chain (`failed after N attempts`). |
+| 5 | Stale reverify is safe by default: `reverify === false` never reverifies (even with `task.verify`); omitted + `task.verify.command` runs that command; omitted without it records the evidence and leaves the task `in_progress`; `reverify === true` runs `task.verify.command ?? job.command`. Runs once per chain (`staleReverify` quota) and `reverify` prefixes the label at most once. |
+| 6 | The wake for a stale job offers `accept:"stale"` / `todo({action:"verify"})` for both `parked` and `in_progress` tasks. |
+| 7 | Recovery of a crash-time `pendingReverify` clears the flag without respawning when `reverify === false`, otherwise uses `task.verify.command ?? job.command`. `relay-bg` binds no task, so it is unaffected and gains no dead fields. |
+
+### 32.3 Acceptance cases
+
+| # | Case | Expectation |
+|---|---|---|
+| Q1 | `retries: 0` / `retries: 2` | `0`: first non-zero exit parks with no `retryAt`; `2`: two retries, park on attempt 3 |
+| Q2 | `non_retryable_exit_codes` precedence | Per-job `[10]` parks exit 10 (`terminal exit 10`) while exit 1 retries; global default parks 127; per-job `[]` retries 127; config `[]` accepted |
+| Q3 | Stale tri-state | Four branches as in rule 5, plus `accept:"stale"` guidance in the wake |
+| Q7 | Validation | `-1`/`21`/`1.5`, non-boolean `reverify`, `[0]`/`[256]`/`[1.5]`/65 items rejected with in-band `Error:`; the API applies the same rules |
+| Q8 | Compatibility | Legacy `jobs.json` without the fields loads and falls back to config; `relay-bg` untouched; architecture guards pass |

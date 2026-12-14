@@ -57,6 +57,11 @@ export const BgRunParamsSchema = Type.Object({
   command: Type.String({ description: "Shell command to run (required). Use this instead of bash for long tasks." }),
   label: Type.Optional(Type.String({ description: "Short job label for the panel and wake messages." })),
   task_id: Type.Optional(Type.Number({ description: "Bound task id; may be omitted only when exactly one task is in_progress." })),
+  retries: Type.Optional(Type.Number({ description: "Per-job retry budget (0-20). 0 = never retry a failure (one-shot commands)." })),
+  reverify: Type.Optional(Type.Boolean({ description: "true = a stale workspace may re-run this command; false = never auto-reverify; omit = only task.verify is re-run." })),
+  non_retryable_exit_codes: Type.Optional(Type.Array(Type.Number(), {
+    description: "Exit codes that are terminal for this job (1-255, max 64, deduplicated). Replaces the global list; [] opts out.",
+  })),
 }, { description: "Start a background job bound to a task; advance status only after success." });
 
 export const BgKillParamsSchema = Type.Object({

@@ -8,6 +8,8 @@ import { emptyBoard } from "../../../src/vigil-todo/board/types.js";
 import { createJobStore } from "../../../src/shared/bg/store.js";
 import type { Job } from "../../../src/shared/bg/types.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
+import { buildJobRecord } from "../../../src/shared/bg/spawn.js";
+import { autofillJob } from "../../../src/vigil-todo/bind/autofill.js";
 import { needsTimer } from "../../../src/vigil-todo/wake/deliver.js";
 
 let d: SweepDeps;
@@ -322,6 +324,26 @@ it("Q6 sweepRespawns preserves label and the per-job policy on retries and rever
   const reverify = seen.slice(before).find((r) => r.staleReverifyOf === "R2");
   expect(reverify?.label).toBe("reverify build");                 // prefix at most once
   expect(reverify?.maxRetries).toBe(1);
+});
+
+it("Q6 the retried job keeps the policy and still enforces it on the next failure", () => {
+  const seen: any[] = [];
+  d.respawn = (req) => { seen.push(req); return { ok: true }; };
+  jobs.put(j("R", { retryAt: 500, maxRetries: 1, nonRetryableExitCodes: [7], label: "deploy" }));
+  sweepRespawns(d);
+  // The chain is rebuilt from the respawn request exactly as spawnJob would build it.
+  const next = { ...buildJobRecord({ ...seen[0], id: "R2", startedAt: 1, startStamp: undefined }),
+    status: "failed" as const, exitCode: 7, exitCodeKnown: true, endedAt: 2 };
+  expect(next.label).toBe("deploy");
+  expect(next.maxRetries).toBe(1);
+  expect(next.nonRetryableExitCodes).toEqual([7]);
+
+  jobs.put(next);
+  const v: any = autofillJob("R2", {
+    boards, jobs, cfg: DEFAULTS, now: 2000, sessionId: "S", respawn: () => ({ ok: true }), notify: () => {}, kill: () => {},
+  });
+  expect(v.action).toBe("parked");
+  expect(v.reason).toContain("terminal exit 7");        // the retried job still honours the policy
 });
 
 it("Q3/Q6 a recovered pendingReverify with reverify:false is cleared without respawning", () => {

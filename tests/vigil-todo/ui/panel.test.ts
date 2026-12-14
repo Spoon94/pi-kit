@@ -751,3 +751,18 @@ it("S4 a deleted task disappears from the panel and /todos, even at a tiny budge
   expect(tiny.length).toBeLessThanOrEqual(10);
   expect(tiny.join("\n")).toContain("#2");
 });
+
+it("P3 the running row's retry counter follows the job's own budget and keeps rendering", () => {
+  const jobsStore = jobs();
+  jobsStore.put({
+    id: "bg_r2", rootId: "bg_r2", label: "deploy", command: "bash scripts/deploy.sh --environment production",
+    logPath: "/tmp/x", cwd: "/tmp", pid: 1, status: "running", exitCode: null, exitCodeKnown: false,
+    startedAt: 0, endedAt: null, fpVerdict: "unknown", interferers: [], attempt: 2, maxRetries: 1,
+    taskId: 1, sessionId: "S", evidenceApplied: false, notifyState: "pending",
+  } as Job);
+  const tasks: Task[] = [{ id: 1, subject: "deploy", status: "in_progress", inProgressSince: 0, jobs: ["bg_r2"] } as Task];
+  const rows = renderPanel({ ...emptyBoard(), tasks, nextId: 2 }, jobsStore, DEFAULTS, 100, 1000);
+  const running = rows.find((r) => r.includes("#1"))!;
+  expect(running).toContain("↻ retry 2/2");        // 1 + maxRetries(1), not 1 + cfg.retries(5)
+  expect(running).not.toContain("2/6");
+});

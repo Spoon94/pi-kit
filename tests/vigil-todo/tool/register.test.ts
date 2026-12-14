@@ -620,3 +620,20 @@ it("Q7 bg_run validates the three policy parameters and forwards them", async ()
   expect(seen[0].reverify).toBe(false);
   expect(seen[0].nonRetryableExitCodes).toEqual([3, 10]);         // deduplicated
 });
+
+it("P3 bg_list shows the original label of a retried job, not a truncated command", async () => {
+  const jobs = createJobStore(mkdtempSync(join(tmpdir(), "vigil-reg-")));
+  const long = "bash scripts/deploy.sh --environment production --wait-for-health-checks";
+  jobs.put({
+    id: "R2", rootId: "R2", label: "deploy", command: long, logPath: "/tmp/x", cwd: "/tmp", pid: 1,
+    status: "running", exitCode: null, exitCodeKnown: false, startedAt: 1, endedAt: null,
+    fpVerdict: "unknown", interferers: [], attempt: 2, retryOf: "R1", taskId: 1, sessionId: "S",
+    evidenceApplied: false, notifyState: "pending",
+  } as never);
+  const b = emptyBoard();
+  b.tasks = [{ id: 1, subject: "deploy", status: "in_progress" }];
+  b.nextId = 2;
+  const text = (await createBgListTool(toolDeps(b, { jobs })).execute({})).content[0].text;
+  expect(text).toContain("deploy");
+  expect(text).not.toContain(long.slice(0, 50) + "  ");     // no "command.slice(0,50)" label
+});

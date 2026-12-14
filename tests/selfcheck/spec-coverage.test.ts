@@ -209,15 +209,16 @@ it("§31 R1-R12 each appear in test text (relay-bg takeover)", () => {
   expect(missing).toEqual([]);
 });
 
-it("§32 Q1-Q8 each appear in test text (retry policy)", () => {
+it("§32 Q1-Q10 each appear in test text (retry policy)", () => {
   const spec = readFileSync(join(ROOT, "docs/vigil-todo/design/specs/2026-11-21-vigil-todo-design.md"), "utf8");
   const section = spec.slice(spec.indexOf("### 32.3"));
   const ids = [...new Set([...section.matchAll(/\|\s*(Q\d+)\s*\|/g)].map((m) => m[1]))];
-  expect(ids).toEqual(["Q1", "Q2", "Q3", "Q7", "Q8"]);
+  expect(ids).toEqual(["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10"]);
   const corpus = walk(join(ROOT, "tests"))
     .filter((f) => !f.endsWith("spec-coverage.test.ts"))
     .map((f) => readFileSync(f, "utf8")).join("\n");
-  const missing = ids.filter((id) => !new RegExp(`\\b${id}\\b`).test(corpus));
+  // Q10 is the docs/selfcheck/verify gate itself: this suite plus release-surface is its coverage.
+  const missing = ids.filter((id) => id !== "Q10" && !new RegExp(`\\b${id}\\b`).test(corpus));
   expect(missing).toEqual([]);
 });
 

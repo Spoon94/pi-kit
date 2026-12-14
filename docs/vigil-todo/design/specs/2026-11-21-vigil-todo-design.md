@@ -2025,6 +2025,9 @@ retried five times on exit 10/4, and a successful run whose fingerprint was `sta
 | 5 | Stale reverify is safe by default: `reverify === false` never reverifies (even with `task.verify`); omitted + `task.verify.command` runs that command; omitted without it records the evidence and leaves the task `in_progress`; `reverify === true` runs `task.verify.command ?? job.command`. Runs once per chain (`staleReverify` quota) and `reverify` prefixes the label at most once. |
 | 6 | The wake for a stale job offers `accept:"stale"` / `todo({action:"verify"})` for both `parked` and `in_progress` tasks. |
 | 7 | Recovery of a crash-time `pendingReverify` clears the flag without respawning when `reverify === false`, otherwise uses `task.verify.command ?? job.command`. `relay-bg` binds no task, so it is unaffected and gains no dead fields. |
+| 8 | **Auto-park kills the task's other active chains** (`killTaskActiveChains`, `activeTaskRoots` in `bind/chains.ts`, ignoring purged chains). `AutofillDeps.kill` and `SweepDeps.kill` are required, so every production caller passes `killJob`. Every auto-park commits `status:"parked"` first and then kills the siblings with `excludeRootId = job.rootId`: stamping `kill("self")` on the triggering chain would set `trigger:"self"` and suppress its failure wake (R6-5). The exclusion also matters for a reverify child failing while its root still carries `pendingReverify: true`. |
+| 9 | **Multi-chain `bg_kill`**: a `killed` job whose `kill.requestedBy === "self"` while a sibling chain is still active records the evidence and leaves the task `in_progress` (chain cancellation, not a task failure). External kills and unknown exit codes still park and kill the siblings. |
+| 10 | **Retry respawns keep the chain's identity and policy**: `sweepRespawns` passes `label`, `maxRetries`, `reverify`, `nonRetryableExitCodes` on `dueBackoff` (original label) and `dueReverify` (`reverify ` prefix at most once), so `buildJobRecord` never falls back to a truncated command and attempt 2 still enforces the policy. The panel's `↻ retry N/M` denominator follows `job.maxRetries ?? cfg.retries`. |
 
 ### 32.3 Acceptance cases
 
@@ -2033,5 +2036,10 @@ retried five times on exit 10/4, and a successful run whose fingerprint was `sta
 | Q1 | `retries: 0` / `retries: 2` | `0`: first non-zero exit parks with no `retryAt`; `2`: two retries, park on attempt 3 |
 | Q2 | `non_retryable_exit_codes` precedence | Per-job `[10]` parks exit 10 (`terminal exit 10`) while exit 1 retries; global default parks 127; per-job `[]` retries 127; config `[]` accepted |
 | Q3 | Stale tri-state | Four branches as in rule 5, plus `accept:"stale"` guidance in the wake |
+| Q4 | Auto-park kills siblings | Terminal exit / retry exhaustion / sweep respawn failure kill the sibling chains (`running` or `retryAt`, purged ignored) and never the triggering chain, so its `trigger:"external"` wake survives |
+| Q5 | Multi-chain `bg_kill` | Self kill with a live sibling records and keeps `in_progress` (sibling untouched); self kill alone parks with reason `killed`; external kill or unknown exit parks and kills the siblings |
+| Q6 | Respawn passthrough | `dueBackoff` keeps `label` + policy and the rebuilt job still enforces them; `dueReverify` uses `task.verify.command ?? job.command`, honours `reverify !== false`, prefixes `reverify ` once, keeps the policy |
 | Q7 | Validation | `-1`/`21`/`1.5`, non-boolean `reverify`, `[0]`/`[256]`/`[1.5]`/65 items rejected with in-band `Error:`; the API applies the same rules |
 | Q8 | Compatibility | Legacy `jobs.json` without the fields loads and falls back to config; `relay-bg` untouched; architecture guards pass |
+| Q9 | Real-process cleanup | Two live chains on one task: the terminal exit parks the task, the sibling pid disappears (ESRCH), no `running` record remains |
+| Q10 | Docs, selfchecks & verify | `configuration.md`, `dispatching-agents.md`, `CHANGELOG.md`, spec §32 and this spec-coverage gate are updated; `config-consumed`, `release-surface` and `npm run verify` pass |

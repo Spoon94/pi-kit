@@ -8,6 +8,7 @@ import { emptyBoard, type Task } from "../../../src/vigil-todo/board/types.js";
 import { createJobStore } from "../../../src/shared/bg/store.js";
 import type { Job } from "../../../src/shared/bg/types.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
+import { activeTaskRoots } from "../../../src/vigil-todo/bind/chains.js";
 
 let deps: AutofillDeps;
 let boards: ReturnType<typeof createBoardStore>;
@@ -331,6 +332,30 @@ describe("auto-park kills sibling chains (Q4/Q5)", () => {
     jobs.put(rootB({ id: "P1", rootId: "P", purged: true }));
     autofillJob("A", deps);
     expect(killed).toEqual(["B"]);
+  });
+
+  it("Q4 a failing reverify child must not self-kill its root (the root still looks active)", () => {
+    // Real sequence: root A exits 0 with fp:stale → autofill spawns reverify child RV and sets
+    // A.pendingReverify = true; RV fails before sweep clears that flag; a sibling B is running.
+    const killed: string[] = [];
+    deps.kill = (id) => { killed.push(id); };
+    jobs.put(job({
+      status: "completed", exitCode: 0, fpEnd: "Y", fpVerdict: "stale",
+      pendingReverify: true, endedAt: 100, label: "deploy", maxRetries: 0,
+    }));
+    jobs.put(job({
+      id: "RV", rootId: "A", retryOf: "A", staleReverifyOf: "A", attempt: 1, maxRetries: 0,
+      status: "failed", exitCode: 1, exitCodeKnown: true, endedAt: 200, label: "reverify deploy",
+      taskId: 1, sessionId: "S",
+    }));
+    jobs.put(rootB());
+    const r = autofillJob("RV", deps);
+    expect(r.action).toBe("parked");
+    expect(killed).toEqual(["B"]);                        // sibling only
+    expect(killed).not.toContain("A");                    // self-killing A would suppress RV's failure wake (R6-5)
+    // A is genuinely active here (pendingReverify), which is exactly why the exclusion is required.
+    expect(activeTaskRoots(1, jobs, "A")).not.toContain("A");
+    expect(activeTaskRoots(1, jobs)).toContain("A");
   });
 
   it("Q5 a self kill while a sibling runs records instead of parking", () => {

@@ -58,7 +58,7 @@ bg_run({ task_id, command: "hao wait ...", retries: 0, reverify: false })
 
 `retries: 0` parks on the first non-zero exit instead of re-running the command up to `retries` times, and
 `reverify: false` forbids the stale-workspace reverify from re-executing it. Also list the command's
-"consumed" exit codes in `non_retryable_exit_codes` (e.g. `[10]` for `hao wait` timeouts) so they never
+"consumed" exit codes in `non_retryable_exit_codes` (e.g. `[3, 4, 10]` for `hao wait` consumed / timeout / superseded) so they never
 trigger a retry. Use `reverify: true` only for commands that are genuinely idempotent verifiers.
 
 ## In-process orchestrators

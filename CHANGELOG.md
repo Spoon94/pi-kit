@@ -12,6 +12,19 @@
 - **`nonRetryableExitCodes` config key** (default `[2, 126, 127]`): deterministic shell errors no longer
   burn the retry budget (and no longer re-run a consuming command five times).
 
+### Fixed
+
+- **Auto-park no longer leaks sibling chains**: an automatic park (terminal exit, exhausted retries,
+  respawn failure, reverify slot) now cancels the task's other running/backoff chains after committing
+  the park, and never stamps `kill("self")` on the chain that triggered it (that would have swallowed the
+  failure wake). A self-requested `bg_kill` while a sibling chain still runs records and keeps the task
+  `in_progress`; external kills and unknown exit codes still park.
+- **Retry respawns keep their identity and policy**: `sweepRespawns` passes the original `label`
+  (`reverify ` prefixed once for reverify jobs) plus `maxRetries` / `reverify` /
+  `nonRetryableExitCodes` on every retry, so the label no longer degrades to a truncated command and
+  attempt 2 still enforces the policy; the panel's `↻ retry N/M` denominator now follows the job's own
+  `maxRetries` instead of the config default.
+
 ### Changed
 
 - **Stale workspaces are safe by default.** A successful job whose fingerprint is `stale` is re-run only

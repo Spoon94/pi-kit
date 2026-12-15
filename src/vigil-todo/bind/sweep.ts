@@ -5,7 +5,7 @@ import type { Job } from "../../shared/bg/types.js";
 import type { SpawnRequest } from "../../shared/bg/spawn.js";
 import type { JobStore } from "../../shared/bg/store.js";
 import type { VigilConfig } from "../lib/config.js";
-import { projectFinal } from "./finalize.js";
+import { finalizeAndProjectCore, projectFinal } from "./finalize.js";
 import { killTaskActiveChains } from "./chains.js";
 
 export interface SweepDeps {
@@ -83,12 +83,12 @@ export function sweepRespawns(d: SweepDeps): number {
       delete next.retryAt;
       d.jobs.put(next);
       dirty = true;
-      if (job.sessionId === d.sessionId) parkTask(d, job.taskId, "spawn failed", job.rootId);
+      if (job.sessionId === d.sessionId) autoPark(d, job.taskId, "spawn failed", job.rootId);
     } else if (dueReverify) {
       const cur = d.jobs.get(job.id)!;
       d.jobs.put({ ...cur, pendingReverify: false });     // quota exhausted/no slot ⇒ leave nothing pending
       dirty = true;
-      if (job.sessionId === d.sessionId) parkTask(d, job.taskId, "no free slot for reverify", job.rootId);
+      if (job.sessionId === d.sessionId) autoPark(d, job.taskId, "no free slot for reverify", job.rootId);
     }
   }
   if (dirty) d.jobs.save();
@@ -181,13 +181,13 @@ export function sweepAll(d: SweepDeps) {
 }
 
 /** Terminal path with no job record: park the bound task directly after failure. */
-function parkTask(d: SweepDeps, taskId: number | undefined, reason: string, excludeRootId?: string): void {
-  if (taskId === undefined) return;
+function parkTask(d: SweepDeps, taskId: number | undefined, reason: string, excludeRootId?: string): boolean {
+  if (taskId === undefined) return false;
   const board = d.boards.get(d.sessionId);
   const idx = board.tasks.findIndex((t) => t.id === taskId);
-  if (idx < 0) return;
+  if (idx < 0) return false;
   const task = board.tasks[idx];
-  if (task.status !== "in_progress") return;
+  if (task.status !== "in_progress") return false;               // already parked/pending: no second transition
   const tasks = [...board.tasks];
   tasks[idx] = {
     ...task, status: "parked", statusSince: d.now,
@@ -196,6 +196,18 @@ function parkTask(d: SweepDeps, taskId: number | undefined, reason: string, excl
   d.boards.commit(d.sessionId, { ...board, tasks });
   d.boardChanged?.();
   killTaskActiveChains(taskId, d.jobs, d.kill, excludeRootId);   // no orphan sibling chain survives an auto-park
+  return true;
+}
+
+/**
+ * Sweep-driven auto-park: commit, record the real reason on the chain (the terminal job may have exited
+ * 0, e.g. a reverify slot failure, so finalizeTerminated alone would report it as success), then tell
+ * the TUI user once. The board transition is the dedupe: a repeated tick sees status "parked".
+ */
+function autoPark(d: SweepDeps, taskId: number | undefined, reason: string, excludeRootId?: string): void {
+  if (!parkTask(d, taskId, reason, excludeRootId)) return;
+  finalizeAndProjectCore(excludeRootId ?? "", d.jobs, d.boards, d.sessionId, d.now, reason, false);
+  d.notify(`vigil-todo: auto-parked #${taskId} (${reason}) → /todos`);
 }
 
 /** When taskRetentionMs > 0, clear completed/deleted via the same path as manual settled (§16.7.5). */

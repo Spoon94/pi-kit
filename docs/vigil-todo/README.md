@@ -59,13 +59,19 @@ reverify todo({action:"verify", id})
 
 ## Panel
 
-Rows are ordered **active first**: `head → in_progress/running → pending → done summary → parked → fold/overflow`. A running task is allocated before anything else, so accumulated parked tasks can no longer push it off-screen.
+Rows are ordered **active first**: `head → in_progress/running → pending → done summary → one compact tail row`. A running task is allocated before anything else, so accumulated parked tasks can no longer push it off-screen.
 
-Parked tasks expand while rows are spare (newest first) and otherwise fold into one line — `⚠ N parked · newest #id <reason>` — which shares a row with the overflow hint, so the same tasks are never counted twice. The `（/todos）` suffix is never truncated, keeping the full board reachable at any width.
+Parked tasks never take rows of their own in the live widget: they are a single `⚠ N parked` segment in the merged tail row (with `+N pending` / `+N in_progress` when those overflow), and a park reason is never repeated across turns. The `（/todos）` suffix is never truncated, keeping the full board reachable at any width; `/todos` lists every parked subject and its full reason.
+
+### Quiet when idle
+
+The widget and footer show **live work** only. A board with no `in_progress`/`pending` tasks, no running or backoff jobs and not halted is idle: the widget unmounts and the status bar clears (it used to keep `vigil ⚠ N parked` forever). Press the collapse key (`ctrl+shift+t` by default) to peek at an idle board's parked/completed summary, and press it again to hide it; on an active board the same key collapses and re-expands the panel. On an active board that also has parked tasks, the footer reads `vigil ✓ done/total · N parked` — a calm count, no warning glyph.
+
+Parked tasks stay durable and resumable: they are still out of WIP, never auto-cleared by `taskRetentionMs`, and listed by `/todos`.
 
 While a job runs, the running row's icon animates through `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`. The widget is registered through pi's factory form, so the component is **not rebuilt** on each frame (this is what avoids the fullscreen flicker that per-second `setWidget` calls used to cause). No interval exists when nothing runs. Set `breathingLight: "off"` for a static `◐`, or tune the frame rate with `breathingMs`.
 
-The status bar always shows `vigil ● N jobs` / `vigil ⚠ N parked` / `vigil ⏸ halted` / `vigil ✓ done/total`, and clears when idle.
+The status bar shows `vigil ● N jobs` / `vigil ⏸ halted` / `vigil ✓ done/total` (plus `· N parked` on an active board with parked tasks) and clears when idle.
 
 Tab completion: `/vigil-todo` and `/vt` complete `halt`/`resume`/`doctor`/`clear` (`clear ` then completes the three scopes completed/deleted/settled); `/bg` completes `k`/`tail`, then current job ids after a space (cancellable jobs first, max 50); `/todos` has no candidates.
 

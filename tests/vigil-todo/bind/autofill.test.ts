@@ -399,3 +399,39 @@ describe("auto-park kills sibling chains (Q4/Q5)", () => {
     expect(killed).toEqual(["B"]);
   });
 });
+
+describe("U7/U8 autofill auto-park notice and failure result", () => {
+  it("U7 a reverify slot failure is finalized as failed with the real reason, and notifies once", () => {
+    const notes: string[] = [];
+    deps.notify = (n) => { notes.push(n); };
+    deps.respawn = () => ({ ok: false, error: "capacity" });
+    jobs.put(job({ fpEnd: "Y", reverify: true, label: "deploy" }));
+    const r = autofillJob("A", deps);
+    expect(r.action).toBe("parked");
+    expect(r.reason).toBe("no free slot for reverify");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("#1");
+    expect(notes[0]).toContain("no free slot for reverify");
+    expect(notes[0]).toContain("/todos");
+    const root = jobs.get("A")!;
+    expect(root.finalResult?.ok).toBe(false);                 // even though the job exited 0
+    expect(root.finalResult?.note).toBe("no free slot for reverify");
+    expect(root.finalResult?.trigger).toBe("external");
+  });
+
+  it("U8 halted boards and self-initiated kills emit no auto-park toast", () => {
+    const notes: string[] = [];
+    deps.notify = (n) => { notes.push(n); };
+    const b = boards.get("S");
+    b.counters = { ...b.counters, halted: true };
+    boards.commit("S", b);
+    jobs.put(job({ status: "failed", exitCode: 1, attempt: 6 }));
+    autofillJob("A", deps);
+    expect(notes).toHaveLength(0);
+
+    boards.commit("S", { ...emptyBoard(), tasks: [{ id: 1, subject: "t", status: "in_progress", inProgressSince: 50, jobs: ["A"] }], nextId: 2 });
+    jobs.put(job({ status: "killed", exitCode: null, exitCodeKnown: false, kill: { requestedBy: "self", at: 250 }, attempt: 1 }));
+    autofillJob("A", deps);
+    expect(notes).toHaveLength(0);
+  });
+});

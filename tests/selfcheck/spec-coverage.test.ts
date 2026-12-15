@@ -186,7 +186,7 @@ it("§29 C1-C11 each appear in test text (clear by ids)", () => {
 
 it("§30 P1-P10 each appear in test text (programmatic API)", () => {
   const spec = readFileSync(join(ROOT, "docs/vigil-todo/design/specs/2026-11-21-vigil-todo-design.md"), "utf8");
-  const end = spec.indexOf("## 32.");
+  const end = spec.indexOf("## 33.");
   const section = spec.slice(spec.indexOf("### 30.3"), end > 0 ? end : undefined);
   const ids = [...new Set([...section.matchAll(/\|\s*(P\d+)\s*\|/g)].map((m) => m[1]))];
   expect(ids).toEqual(["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10"]);
@@ -219,6 +219,19 @@ it("§32 Q1-Q10 each appear in test text (retry policy)", () => {
     .map((f) => readFileSync(f, "utf8")).join("\n");
   // Q10 is the docs/selfcheck/verify gate itself: this suite plus release-surface is its coverage.
   const missing = ids.filter((id) => id !== "Q10" && !new RegExp(`\\b${id}\\b`).test(corpus));
+  expect(missing).toEqual([]);
+});
+
+it("§33 U1-U10 each appear in test text (parked panel)", () => {
+  const spec = readFileSync(join(ROOT, "docs/vigil-todo/design/specs/2026-11-21-vigil-todo-design.md"), "utf8");
+  const section = spec.slice(spec.indexOf("### 33.3"));
+  const ids = [...new Set([...section.matchAll(/\|\s*(U\d+)\s*\|/g)].map((m) => m[1]))];
+  expect(ids).toEqual(["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10"]);
+  const corpus = walk(join(ROOT, "tests"))
+    .filter((f) => !f.endsWith("spec-coverage.test.ts"))
+    .map((f) => readFileSync(f, "utf8")).join("\n");
+  // U10 is the docs/selfcheck/verify gate itself (covered by this suite + release-surface).
+  const missing = ids.filter((id) => id !== "U10" && !new RegExp(`\\b${id}\\b`).test(corpus));
   expect(missing).toEqual([]);
 });
 

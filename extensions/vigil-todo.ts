@@ -39,7 +39,7 @@ import { registerApi } from "../src/shared/api/registry.js";
 import type { ApiResult, CreateTaskInput, StartJobInput, VigilTodoApi } from "../src/vigil-todo/api.js";
 import { FIRST_RUN_MESSAGE, ONBOARDING_MESSAGE_TYPE, ONBOARDING_SECTION, createOnboardingCache } from "../src/vigil-todo/tool/onboarding.js";
 import { createOverlayController } from "../src/vigil-todo/ui/overlay.js";
-import { WIDGET_KEY, STATUS_KEY, panelStamp, renderDoctor, renderPanel, renderStatus, renderTodos, samePanelStamp } from "../src/vigil-todo/ui/panel.js";
+import { WIDGET_KEY, STATUS_KEY, hasActiveWork, panelStamp, renderDoctor, renderPanel, renderStatus, renderTodos, samePanelStamp } from "../src/vigil-todo/ui/panel.js";
 import { createBreathingWidget } from "../src/vigil-todo/ui/breathing.js";
 import { bgCompletions, panelCompletions, todosCompletions } from "../src/vigil-todo/ui/completions.js";
 import { clearRenudgeOnSettled, createAckTracker, markSent, resetOnUserInput } from "../src/vigil-todo/wake/ack.js";
@@ -115,7 +115,7 @@ export default function vigilTodo(pi: ExtensionAPI): void {
   let pendingKill: string | undefined;
   const recovered = new Set<string>();
   let wired = false;
-  let collapsed = false;
+  let widgetOverride: "auto" | "shown" | "hidden" = "auto";
   let conflict = false;   // never call action methods at load time; the real check happens in session_start
   let wakeSeq = 0;
 
@@ -179,8 +179,13 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     const board = boards.get(sid);
     const cfg = getCfg();
     const now = quantizeNow(Date.now(), cfg.elapsedGranularityMs);
+    // The widget mounts while there is live work; an idle board (parked/completed only) stays quiet
+    // until the toggle reveals it (§33). Hidden state is part of the render identity (F157).
+    // Visibility is a pure function of board state + user override; overlay registration happens
+    // below, so including it here would lag one paint behind the first registration.
+    const visible = widgetOverride === "shown" || (widgetOverride === "auto" && hasActiveWork(board, jobs));
     // Cheap gate: when nothing the panel shows has changed, do not even render (§24).
-    const stamp = panelStamp(board, jobs, now, collapsed);
+    const stamp = panelStamp(board, jobs, now, !visible);
     if (samePanelStamp(uiStamp, stamp)) return;
     uiStamp = stamp;
 
@@ -192,7 +197,7 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     }
     // §27: while a job runs, hand pi a stable component (registered once) that owns the spin
     // interval; everything else keeps the static string path and its diff cache.
-    const showPanel = !collapsed && overlay.isRegistered();
+    const showPanel = visible && overlay.isRegistered();
     if (cfg.breathingLight === "spin" && showPanel && jobs.all().some((j) => j.status === "running")) {
       if (!liveWidget) {
         liveWidget = createBreathingWidget({ board: () => boards.get(sid), jobs, cfg: getCfg });
@@ -460,6 +465,7 @@ export default function vigilTodo(pi: ExtensionAPI): void {
     sid = nextSid;
     cwd = ctx.cwd;
     statusSent = false; widgetSent = false; lastStatus = undefined; lastWidgetKey = undefined;
+    widgetOverride = "auto";
     uiStamp = undefined;
     openJobs(dirFor(cwd));
     batch(() => {
@@ -875,7 +881,11 @@ export default function vigilTodo(pi: ExtensionAPI): void {
         handler: (ctx) => {
           activeCtx = ctx;
           initSession(ctx);
-          collapsed = !collapsed;
+          // Flip from what the user currently sees: collapse an active panel, or peek at an idle one.
+          const board = boards.get(sid);
+          const shownNow = overlay.isRegistered()
+            && (widgetOverride === "shown" || (widgetOverride === "auto" && hasActiveWork(board, jobs)));
+          widgetOverride = shownNow ? "hidden" : "shown";
           refreshOverlay();
         },
       });

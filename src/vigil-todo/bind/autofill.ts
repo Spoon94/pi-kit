@@ -71,7 +71,14 @@ export function autofillJob(jobId: string, d: AutofillDeps): { action: AutofillA
   const parkAndKillSiblings = (reason: string, finalize = false) => {
     const res = commit((t) => park(t, reason), "parked", reason);
     killTaskActiveChains(task.id, d.jobs, d.kill, job.rootId);
-    if (finalize) finalizeAndProjectCore(job.rootId, d.jobs, d.boards, d.sessionId, d.now, reason, false);
+    if (finalize) {
+      // A finalizing auto-park ends the chain's reverify mission: leaving pendingReverify set would
+      // make chainTerminated() false, so the failure reason would be dropped and the chain would
+      // later finalize as ✓ exit 0 "completed" instead of failing with the real reason.
+      const root = d.jobs.get(job.rootId);
+      if (root?.pendingReverify) d.jobs.put({ ...root, pendingReverify: false });
+      finalizeAndProjectCore(job.rootId, d.jobs, d.boards, d.sessionId, d.now, reason, false);
+    }
     notifyAutoPark(reason);
     return res;
   };

@@ -2,7 +2,7 @@
 
 ## [0.6.1] - Unreleased
 
-Fixes Spoon94/skill-vault#37.
+Refs Spoon94/skill-vault#37.
 
 ### Fixed
 

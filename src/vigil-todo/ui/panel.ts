@@ -45,23 +45,22 @@ export function layoutRows(
 ) {
   const sum = completedSummary(state, jobs);
   const atLimit = state.counters.turnsUsed >= cfg.maxTurns;
-  // One pass over the task list for the three groups; newest-first for the parked expansion (single sort).
+  // One pass over the task list for the two rendered groups; parked tasks are only counted (§33).
   const inflight: Task[] = [];
   const pending: Task[] = [];
-  const parked: Task[] = [];
+  let parkedCount = 0;
   for (const t of state.tasks) {
     if (t.status === "in_progress") inflight.push(t);
     else if (t.status === "pending") pending.push(t);
-    else if (t.status === "parked") parked.push(t);
+    else if (t.status === "parked") parkedCount++;
   }
-  parked.sort((a, b) => b.id - a.id);
   const busySlots = jobs.all().filter((j) => j.status === "running" || j.retryAt != null).length;
   const capacityFull = busySlots >= cfg.maxConcurrentJobs;
   const stuck = pending.length > 0 && !capacityFull && wipCount(state) < cfg.wipLimit
     && selectNext(state, cfg.wipLimit, capacityFull) === undefined;
   const active = wipCount(state);
   const oversold = active > cfg.wipLimit;
-  const head = `● vigil-todo ${sum.done}/${sum.total}${parked.length ? ` · ⚠ ${parked.length} parked` : ""}`
+  const head = `● vigil-todo ${sum.done}/${sum.total}${parkedCount ? ` · ⚠ ${parkedCount} parked` : ""}`
     + `${atLimit ? ` · ⏸ turn limit reached (${state.counters.turnsUsed}/${cfg.maxTurns})` : ""}`
     + `${oversold ? ` · ⚠ WIP oversold (${active}/${cfg.wipLimit})` : ""}`
     + `${stuck ? " · ⚠ nothing actionable" : ""}`;
@@ -70,7 +69,7 @@ export function layoutRows(
   let used = 1;
 
   // Priority (§26.6): head + in_progress are guaranteed first and are never squeezed by a fixed
-  // reservation; then pending, done summary, parked expansion, and one merged tail row last.
+  // reservation; then pending, done summary, and one merged tail row last.
   // Head + at least one running row is guaranteed; extra running rows yield to the tail when tight.
   const inflightCap = inflight.length > budget - 1 ? Math.max(2, budget - 1) : Math.max(2, budget);
   let hiddenInflight = 0;
@@ -107,8 +106,8 @@ export function layoutRows(
     used++;
   }
   const rem = budget - used;
-  // The merged tail row outranks the done summary and parked expansion, but never the running rows.
-  const tailNeeded = parked.length > 0 || hiddenInflight > 0 || pending.length > rem;
+  // The merged tail row outranks the done summary, but never the running rows.
+  const tailNeeded = parkedCount > 0 || hiddenInflight > 0 || pending.length > rem;
   const tailReserve = tailNeeded && budget - used >= 1 ? 1 : 0;
   const contentRoom = Math.max(used, budget - tailReserve);
   // The done summary keeps its slot when at least one content row can also survive; a tiny
@@ -138,7 +137,7 @@ export function layoutRows(
 
   // Parked tasks are always a compact summary (never two rows, never a repeated reason): /todos is
   // the full drill-down, so a stale park reason does not sit in the live widget across turns (§33).
-  const folded = parked.length;
+  const folded = parkedCount;
   let tail = "";
   if (folded > 0 || hiddenPending > 0 || hiddenInflight > 0) {
     const bits: string[] = [];

@@ -9,6 +9,9 @@ import { createJobStore } from "../../../src/shared/bg/store.js";
 import type { Job } from "../../../src/shared/bg/types.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
 import { activeTaskRoots } from "../../../src/vigil-todo/bind/chains.js";
+import { sweepRespawns } from "../../../src/vigil-todo/bind/sweep.js";
+import { finalizeAndProject } from "../../../src/vigil-todo/bind/finalize.js";
+import { composeWake } from "../../../src/vigil-todo/wake/compose.js";
 
 let deps: AutofillDeps;
 let boards: ReturnType<typeof createBoardStore>;
@@ -433,5 +436,32 @@ describe("U7/U8 autofill auto-park notice and failure result", () => {
     jobs.put(job({ status: "killed", exitCode: null, exitCodeKnown: false, kill: { requestedBy: "self", at: 250 }, attempt: 1 }));
     autofillJob("A", deps);
     expect(notes).toHaveLength(0);
+  });
+});
+
+describe("M1 stale reverify exit 0 with a pending root marker", () => {
+  it("U7/M1 a stale reverify child exiting 0 parks, clears the reverify mission and wakes with the failure", () => {
+    const notes: string[] = [];
+    deps.notify = (n) => { notes.push(n); };
+    jobs.put(job({ pendingReverify: true, fpVerdict: "stale", fpEnd: "Y" }));     // root still flagged
+    jobs.put(job({ id: "RV", retryOf: "A", staleReverifyOf: "A", reverify: true,
+      startedAt: 210, endedAt: 290, fpEnd: "Y" }));                              // exit 0 but stale
+    const r = autofillJob("RV", deps);
+    expect(r).toMatchObject({ action: "parked", reason: "workspace kept changing; evidence unverified" });
+    expect(jobs.get("A")?.pendingReverify).toBe(false);                           // mission ended before finalize
+    expect(jobs.get("A")?.finalResult).toMatchObject({
+      ok: false, note: "workspace kept changing; evidence unverified", trigger: "external",
+    });
+    expect(notes).toHaveLength(1);
+
+    // Same terminal fallback the extension runs after the exit: sweep clears any flag, then a last
+    // successful exit tries to finalize. The chain is already finalized, so the failure reason wins.
+    sweepRespawns({ ...deps, cfg: DEFAULTS, now: deps.now, sessionId: "S", isIdle: () => true } as never);
+    finalizeAndProject("A", jobs, boards, "S", deps.now, "completed", true);
+    expect(notes).toHaveLength(1);                                               // still one notice
+    const wake = composeWake(["A"], boards.get("S"), jobs, DEFAULTS, undefined);
+    expect(wake).toContain("✗ exit 0");
+    expect(wake).toContain("workspace kept changing; evidence unverified");
+    expect(wake).not.toContain("✓ exit 0");
   });
 });

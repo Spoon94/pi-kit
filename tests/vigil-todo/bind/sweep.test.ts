@@ -430,3 +430,12 @@ describe("U6/U7/U8 auto-park notice and accurate final result", () => {
     expect(notes).toHaveLength(1);                            // halted: no toast, no sweep work
   });
 });
+
+it("N2 sweepAll's catchUp reflects a chain finalized by its own auto-park", () => {
+  jobs.put(j("R", { retryAt: 500, notifyState: "pending" }));
+  d.respawn = () => ({ ok: false });
+  const r = sweepAll(d);
+  expect(r.respawned).toBe(0);
+  expect(r.boardDirty).toBe(true);
+  expect(r.catchUp).toContain("R");                       // final result/evidence changed in this same sweep
+});

@@ -173,7 +173,8 @@ export function sweepAll(d: SweepDeps) {
     if (projectFinal(id, dd.jobs, dd.boards, dd.sessionId, dd.now)) { boardDirty = true; mutated = true; }
   }
   const respawned = sweepRespawns(dd);
-  if (respawned > 0) mutated = true;
+  // An auto-park inside sweepRespawns respawns nothing but does finalize a chain: catch up on it.
+  if (respawned > 0 || boardDirty) mutated = true;
   const retained = applyRetention(dd);
   if (retained > 0) mutated = true;
   const catchUp = mutated ? catchUpScan(dd) : candidates;

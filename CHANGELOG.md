@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.6.1] - Unreleased
+
+Refs Spoon94/skill-vault#37.
+
+### Fixed
+
+- **Parked tasks no longer crowd the live widget or the footer.** The panel used to expand parked
+  tasks to two rows each (subject + reason) whenever spare rows allowed, repeating stale park reasons
+  across unrelated turns, and the status bar kept `vigil ⚠ N parked` forever. Parked tasks are now a
+  single `⚠ N parked` segment in the merged tail row (`（/todos）` still shows the full list with every
+  reason), and a board with no live work (no `in_progress`/`pending` task, no running or backoff job,
+  not halted) unmounts the widget and clears the footer. The collapse key (`ctrl+shift+t`) still
+  toggles the panel and also peeks at an idle board. Parked tasks remain durable, out of WIP, never
+  auto-cleared, and resumable.
+- **Auto-parks are now announced once and wake with the real reason.** A sweep respawn failure
+  (`spawn failed`) or a reverify slot failure (`no free slot for reverify`) now emits one
+  `vigil-todo: auto-parked #N (reason) → /todos` notice on the transition and records that reason as a
+  failed chain result, so the wake says `✗` plus the reason instead of `✓ exit 0` "completed" when the
+  last subprocess happened to exit 0. Repeated ticks, halted boards and self-initiated kills stay silent.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added

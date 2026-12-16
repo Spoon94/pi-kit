@@ -44,10 +44,6 @@ const cases: [string, () => string | Promise<string>][] = [
     const s = board([{ id: 1, subject: EVIL, status: "pending" }]);
     return layoutRows(s, blank(), 12).rows.join("\n");
   }],
-  ["panel parked reason", () => {
-    const s = board([{ id: 1, subject: "p", status: "parked", park: { reason: EVIL, at: 1, from: "pending" } }]);
-    return layoutRows(s, blank(), 12).rows.join("\n");
-  }],
   ["panel in_progress subject/activeForm", () => {
     const s = board([{ id: 1, subject: EVIL, status: "in_progress", activeForm: EVIL }]);
     return layoutRows(s, blank(), 12).rows.join("\n");
@@ -93,4 +89,12 @@ const cases: [string, () => string | Promise<string>][] = [
 
 it.each(cases)("malicious control characters never reach terminal output: %s", async (_name, render) => {
   expectClean(await render());
+});
+
+it("the live panel never renders park reasons; /todos keeps the sanitized copy", () => {
+  const s = board([{ id: 1, subject: "p", status: "parked", park: { reason: EVIL, at: 1, from: "pending" } }]);
+  const rows = layoutRows(s, blank(), 12).rows.join("\n");
+  expect(rows).not.toContain("\u001b");
+  expect(rows).not.toContain("RED");                       // §33: reasons are not repeated in the live widget
+  expect(renderTodos(s, blank())).toContain("RED");
 });

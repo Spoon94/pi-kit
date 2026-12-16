@@ -8,6 +8,7 @@ import type { JobStore } from "../../shared/bg/store.js";
 import type { VigilConfig } from "../lib/config.js";
 import { classifyOverlap, verdictAt } from "../lib/fingerprint.js";
 import { sanitizeTerminalText } from "../lib/sanitize.js";
+import { finalizeAndProjectCore } from "./finalize.js";
 import { tailLines } from "../lib/tail.js";
 import { activeTaskRoots, killTaskActiveChains } from "./chains.js";
 
@@ -67,10 +68,26 @@ export function autofillJob(jobId: string, d: AutofillDeps): { action: AutofillA
   };
   // Every auto-park commits first, then kills the task's other active chains (never job.rootId:
   // a self-kill would set trigger:"self" and swallow this failure's wake, R6-5).
-  const parkAndKillSiblings = (reason: string) => {
+  const parkAndKillSiblings = (reason: string, finalize = false) => {
     const res = commit((t) => park(t, reason), "parked", reason);
     killTaskActiveChains(task.id, d.jobs, d.kill, job.rootId);
+    if (finalize) {
+      // A finalizing auto-park ends the chain's reverify mission: leaving pendingReverify set would
+      // make chainTerminated() false, so the failure reason would be dropped and the chain would
+      // later finalize as ✓ exit 0 "completed" instead of failing with the real reason.
+      const root = d.jobs.get(job.rootId);
+      if (root?.pendingReverify) d.jobs.put({ ...root, pendingReverify: false });
+      finalizeAndProjectCore(job.rootId, d.jobs, d.boards, d.sessionId, d.now, reason, false);
+    }
+    notifyAutoPark(reason);
     return res;
+  };
+  // One-time TUI toast per real auto-park transition: skipped under halt and for self-initiated kills
+  // (the user already asked for that), and never repeated because the board now says "parked".
+  const notifyAutoPark = (reason: string): void => {
+    if (d.boards.get(d.sessionId).counters.halted) return;
+    if (job.status === "killed" && job.kill?.requestedBy === "self") return;
+    d.notify(`vigil-todo: auto-parked #${task.id} (${reason}) → /todos`);
   };
 
   // Human first: if the task is no longer in_progress at autofill ⇒ record evidence only, never change status/retry/park
@@ -126,9 +143,11 @@ export function autofillJob(jobId: string, d: AutofillDeps): { action: AutofillA
         if (root) d.jobs.put({ ...root, pendingReverify: true });
         return commit(() => {}, "reverify");
       }
-      return parkAndKillSiblings("no free slot for reverify");
+      // A reverify failure is a failed chain result even when the subprocess exited 0: record the
+      // real reason on the chain so the wake says ✗ + why instead of ✓ exit 0 "completed".
+      return parkAndKillSiblings("no free slot for reverify", true);
     }
-    return parkAndKillSiblings("workspace kept changing; evidence unverified");
+    return parkAndKillSiblings("workspace kept changing; evidence unverified", true);
   }
 
   if (task.verifyChanged) return commit(() => {}, "recorded");

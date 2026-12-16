@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { catchUpScan, sweepAll, sweepRespawns, type SweepDeps } from "../../../src/vigil-todo/bind/sweep.js";
 import { createBoardStore } from "../../../src/vigil-todo/board/store.js";
 import { emptyBoard } from "../../../src/vigil-todo/board/types.js";
@@ -11,6 +11,7 @@ import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
 import { buildJobRecord } from "../../../src/shared/bg/spawn.js";
 import { autofillJob } from "../../../src/vigil-todo/bind/autofill.js";
 import { needsTimer } from "../../../src/vigil-todo/wake/deliver.js";
+import { composeWake } from "../../../src/vigil-todo/wake/compose.js";
 
 let d: SweepDeps;
 let boards: ReturnType<typeof createBoardStore>;
@@ -365,4 +366,76 @@ it("Q4 an auto-park from sweep kills the sibling chains, not the chain that fail
   expect(boards.get("S").tasks[0].status).toBe("parked");
   expect(killed).toEqual(["B"]);
   expect(jobs.get("R")?.kill).toBeUndefined();
+});
+
+describe("U6/U7/U8 auto-park notice and accurate final result", () => {
+  const withRecorder = () => {
+    const notes: string[] = [];
+    d.notify = (n) => { notes.push(n); };
+    return notes;
+  };
+
+  it("U6 a retry respawn failure parks with the real reason, finalizes it as a failure and notifies once", () => {
+    const notes = withRecorder();
+    jobs.put(j("R", { retryAt: 500, label: "npm test", attempt: 2 }));
+    d.respawn = () => ({ ok: false });
+    const saves = countSaves(jobs);
+    expect(sweepRespawns(d)).toBe(0);
+    expect(boards.get("S").tasks[0].status).toBe("parked");
+    expect(boards.get("S").tasks[0].park?.reason).toBe("spawn failed");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("#1");
+    expect(notes[0]).toContain("spawn failed");
+    expect(notes[0]).toContain("/todos");
+    const root = jobs.get("R")!;
+    expect(root.finalResult).toMatchObject({ ok: false, note: "spawn failed", trigger: "external" });
+    expect(saves()).toBe(1);                                  // F123: still one sidecar write
+    const text = composeWake(["R"], boards.get("S"), jobs, DEFAULTS, undefined);
+    expect(text).toContain("spawn failed");
+    expect(text).toContain("✗");
+  });
+
+  it("U7 a recovered reverify slot failure records a failed result, not the subprocess's exit 0", () => {
+    const notes = withRecorder();
+    jobs.put(j("R", { status: "completed", exitCode: 0, pendingReverify: true, fpVerdict: "stale", label: "reverify deploy" }));
+    d.respawn = () => ({ ok: false });
+    sweepRespawns(d);
+    expect(boards.get("S").tasks[0].park?.reason).toBe("no free slot for reverify");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("no free slot for reverify");
+    const root = jobs.get("R")!;
+    expect(root.finalResult?.ok).toBe(false);                 // NOT ok:true "completed"
+    expect(root.finalResult?.note).toBe("no free slot for reverify");
+    const text = composeWake(["R"], boards.get("S"), jobs, DEFAULTS, undefined);
+    expect(text).toContain("✗");
+    expect(text).toContain("no free slot for reverify");
+  });
+
+  it("U8 a repeated sweep emits no second notice and a halted board emits none at all", () => {
+    const notes = withRecorder();
+    jobs.put(j("R", { retryAt: 500 }));
+    d.respawn = () => ({ ok: false });
+    sweepRespawns(d);
+    expect(notes).toHaveLength(1);
+    sweepRespawns(d);
+    sweepAll(d);
+    expect(notes).toHaveLength(1);                            // the board transition is the dedupe
+
+    const b = boards.get("S");
+    b.tasks[0] = { ...b.tasks[0], status: "in_progress" };
+    b.counters = { ...b.counters, halted: true };
+    boards.commit("S", b);
+    jobs.put(j("R2", { retryAt: 400 }));
+    sweepRespawns(d);
+    expect(notes).toHaveLength(1);                            // halted: no toast, no sweep work
+  });
+});
+
+it("N2 sweepAll's catchUp reflects a chain finalized by its own auto-park", () => {
+  jobs.put(j("R", { retryAt: 500, notifyState: "pending" }));
+  d.respawn = () => ({ ok: false });
+  const r = sweepAll(d);
+  expect(r.respawned).toBe(0);
+  expect(r.boardDirty).toBe(true);
+  expect(r.catchUp).toContain("R");                       // final result/evidence changed in this same sweep
 });

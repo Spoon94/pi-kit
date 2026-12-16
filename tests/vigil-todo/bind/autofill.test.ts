@@ -9,6 +9,9 @@ import { createJobStore } from "../../../src/shared/bg/store.js";
 import type { Job } from "../../../src/shared/bg/types.js";
 import { DEFAULTS } from "../../../src/vigil-todo/lib/config.js";
 import { activeTaskRoots } from "../../../src/vigil-todo/bind/chains.js";
+import { sweepRespawns } from "../../../src/vigil-todo/bind/sweep.js";
+import { finalizeAndProject } from "../../../src/vigil-todo/bind/finalize.js";
+import { composeWake } from "../../../src/vigil-todo/wake/compose.js";
 
 let deps: AutofillDeps;
 let boards: ReturnType<typeof createBoardStore>;
@@ -397,5 +400,68 @@ describe("auto-park kills sibling chains (Q4/Q5)", () => {
     jobs.put(rootB());
     expect(autofillJob("A", deps).action).toBe("parked");
     expect(killed).toEqual(["B"]);
+  });
+});
+
+describe("U7/U8 autofill auto-park notice and failure result", () => {
+  it("U7 a reverify slot failure is finalized as failed with the real reason, and notifies once", () => {
+    const notes: string[] = [];
+    deps.notify = (n) => { notes.push(n); };
+    deps.respawn = () => ({ ok: false, error: "capacity" });
+    jobs.put(job({ fpEnd: "Y", reverify: true, label: "deploy" }));
+    const r = autofillJob("A", deps);
+    expect(r.action).toBe("parked");
+    expect(r.reason).toBe("no free slot for reverify");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("#1");
+    expect(notes[0]).toContain("no free slot for reverify");
+    expect(notes[0]).toContain("/todos");
+    const root = jobs.get("A")!;
+    expect(root.finalResult?.ok).toBe(false);                 // even though the job exited 0
+    expect(root.finalResult?.note).toBe("no free slot for reverify");
+    expect(root.finalResult?.trigger).toBe("external");
+  });
+
+  it("U8 halted boards and self-initiated kills emit no auto-park toast", () => {
+    const notes: string[] = [];
+    deps.notify = (n) => { notes.push(n); };
+    const b = boards.get("S");
+    b.counters = { ...b.counters, halted: true };
+    boards.commit("S", b);
+    jobs.put(job({ status: "failed", exitCode: 1, attempt: 6 }));
+    autofillJob("A", deps);
+    expect(notes).toHaveLength(0);
+
+    boards.commit("S", { ...emptyBoard(), tasks: [{ id: 1, subject: "t", status: "in_progress", inProgressSince: 50, jobs: ["A"] }], nextId: 2 });
+    jobs.put(job({ status: "killed", exitCode: null, exitCodeKnown: false, kill: { requestedBy: "self", at: 250 }, attempt: 1 }));
+    autofillJob("A", deps);
+    expect(notes).toHaveLength(0);
+  });
+});
+
+describe("M1 stale reverify exit 0 with a pending root marker", () => {
+  it("U7/M1 a stale reverify child exiting 0 parks, clears the reverify mission and wakes with the failure", () => {
+    const notes: string[] = [];
+    deps.notify = (n) => { notes.push(n); };
+    jobs.put(job({ pendingReverify: true, fpVerdict: "stale", fpEnd: "Y" }));     // root still flagged
+    jobs.put(job({ id: "RV", retryOf: "A", staleReverifyOf: "A", reverify: true,
+      startedAt: 210, endedAt: 290, fpEnd: "Y" }));                              // exit 0 but stale
+    const r = autofillJob("RV", deps);
+    expect(r).toMatchObject({ action: "parked", reason: "workspace kept changing; evidence unverified" });
+    expect(jobs.get("A")?.pendingReverify).toBe(false);                           // mission ended before finalize
+    expect(jobs.get("A")?.finalResult).toMatchObject({
+      ok: false, note: "workspace kept changing; evidence unverified", trigger: "external",
+    });
+    expect(notes).toHaveLength(1);
+
+    // Same terminal fallback the extension runs after the exit: sweep clears any flag, then a last
+    // successful exit tries to finalize. The chain is already finalized, so the failure reason wins.
+    sweepRespawns({ ...deps, cfg: DEFAULTS, now: deps.now, sessionId: "S", isIdle: () => true } as never);
+    finalizeAndProject("A", jobs, boards, "S", deps.now, "completed", true);
+    expect(notes).toHaveLength(1);                                               // still one notice
+    const wake = composeWake(["A"], boards.get("S"), jobs, DEFAULTS, undefined);
+    expect(wake).toContain("✗ exit 0");
+    expect(wake).toContain("workspace kept changing; evidence unverified");
+    expect(wake).not.toContain("✓ exit 0");
   });
 });

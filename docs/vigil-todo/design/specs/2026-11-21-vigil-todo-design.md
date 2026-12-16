@@ -2043,3 +2043,42 @@ retried five times on exit 10/4, and a successful run whose fingerprint was `sta
 | Q8 | Compatibility | Legacy `jobs.json` without the fields loads and falls back to config; `relay-bg` untouched; architecture guards pass |
 | Q9 | Real-process cleanup | Two live chains on one task: the terminal exit parks the task, the sibling pid disappears (ESRCH), no `running` record remains |
 | Q10 | Docs, selfchecks & verify | `configuration.md`, `dispatching-agents.md`, `CHANGELOG.md`, spec §32 and this spec-coverage gate are updated; `config-consumed`, `release-surface` and `npm run verify` pass |
+
+---
+
+## 33. Parked tasks stay out of the live widget; auto-parks are announced once
+
+### 33.1 Problem
+
+A parked task expanded to two live rows (subject + reason) whenever spare rows allowed, so stale park
+reasons repeated across unrelated turns; the widget mounted whenever any non-deleted task existed, so an
+idle board (only `completed`/`parked`) stayed permanently above the prompt, and the footer kept
+`vigil ⚠ N parked`. Separately, sweep-driven auto-parks were silent to the TUI user and recorded a
+misleading chain result: a respawn failure showed the previous `exit 1`, and a reverify slot failure whose
+subprocess had exited 0 finalized as `ok: true, "completed"` — the wake said `✓ exit 0` and hid the park.
+
+### 33.2 Rules
+
+| # | Rule |
+|---|---|
+| 1 | Parked tasks never occupy live rows: they are one `⚠ N parked` segment in the merged tail row (combined with `+N pending` / `+N in_progress` when those overflow) followed by the protected `（/todos）` suffix. Park reasons are never repeated in the widget; `/todos` keeps every subject and full reason. |
+| 2 | Live work only: `hasActiveWork(state, jobs)` is true when not halted and the board has an `in_progress`/`pending` task or a `running`/backoff job. The widget unmounts and `renderStatus` returns `undefined` on an idle board; an active board with parked tasks shows `vigil ✓ done/total · N parked` (no warning glyph). |
+| 3 | No new config or timer: the collapse key toggles the panel and also peeks at an idle board (`widgetOverride: auto / shown / hidden`, reset per session). Visibility is part of the existing `panelStamp` identity, so §24 diffing stays intact. |
+| 4 | Auto-park notice: on a real `in_progress → parked` transition from `sweepRespawns` (retry respawn failure, recovered reverify slot failure) or `autofill` (reverify failure and the other auto-park paths) the user gets one `vigil-todo: auto-parked #N (reason) → /todos` notify. If the board already says `parked`, halted, or the kill was self-requested, nothing is emitted. |
+| 5 | Accurate chain result: sweep-driven auto-parks finalize the chain without an extra `jobs.save()` (`finalizeAndProjectCore`) as `ok: false` with the real reason (`spawn failed` / `no free slot for reverify`), and `autofill` reverify failures do the same, so the wake reports `✗` + reason while preserving the terminal job's own exit code and `trigger`. The existing wake/delivery path is reused; no second `sendMessage`. |
+| 6 | Parked tasks remain durable and resumable: out of WIP, untouched by `taskRetentionMs`, not cleared by `settled`, inspectable via `/todos`, `/vt`, `todo list`, and toggleable on demand. |
+
+### 33.3 Acceptance cases
+
+| # | Case | Expectation |
+|---|---|---|
+| U1 | Compact parked summary | With 1..10 parked and spare rows, no two-row expansion and no park reasons in `renderPanel`; one `⚠ N parked` tail segment; `/todos` keeps subject + reason |
+| U2 | Idle widget & footer | Parked/completed-only board: `hasActiveWork` false, `renderStatus` undefined, widget unmounted; active + parked shows `vigil ✓ done/total · N parked` |
+| U3 | Priority, narrow widths, tiny budgets | Running rows stay first, `maxWidgetLines = 3` / `budget = 1` / `width = 20` / `width = 6` keep the running marker, suffix and `（/todos）` intact |
+| U4 | Toggle and resumed board | Collapse key reveals and re-hides an idle parked board; still collapses an active one; a resumed parked-only session emits no notices and mounts nothing |
+| U5 | Manual park | `todo update status:parked` emits no auto-park toast and no self-wake; the last active task parking unmounts the widget and clears the footer |
+| U6 | Sweep respawn failure | Parks with `spawn failed`, one notify (`#id`, reason, `/todos`), `finalResult` `{ ok:false, note:"spawn failed", trigger:"external" }`, `jobs.save()` still 1, wake carries the reason |
+| U7 | Sweep/autofill reverify slot failure | `finalResult` `ok:false, note:"no free slot for reverify"` (not `ok:true, "completed"`), one notify, wake `✗` + reason |
+| U8 | Dedupe, halt, self-kill | Repeated ticks/sweeps emit no second notice; halted boards emit none; self `bg_kill` emits none and no self-wake |
+| U9 | Durability invariants | Parked stays out of WIP, survives `settled` clear and 7-day retention, remains resumable |
+| U10 | Release surface | PATCH `0.6.1` in `package.json`/`package-lock.json`, `CHANGELOG.md` `## [0.6.1] - Unreleased`, README + spec §33 + spec-coverage updated, `npm run verify` green |

@@ -53,10 +53,19 @@ export function projectFinal(rootId: string, jobs: JobStore, boards: BoardStore,
   return changed;
 }
 
-/** Do both steps in one tick: merge into a single save (P1). */
-export function finalizeAndProject(rootId: string, jobs: JobStore, boards: BoardStore, sessionId: string, now: number, note: string, ok: boolean) {
+/**
+ * Both steps without writing to disk: callers that already batch their own save (sweepRespawns must
+ * keep one jobs.save() per tick, F123) use this to record the real auto-park reason on the chain.
+ */
+export function finalizeAndProjectCore(rootId: string, jobs: JobStore, boards: BoardStore, sessionId: string, now: number, note: string, ok: boolean) {
   const finalized = finalizeChainCore(rootId, jobs, now, note, ok);
   const projected = projectFinalCore(rootId, jobs, boards, sessionId, now);
+  return { finalized, projected };
+}
+
+/** Do both steps in one tick: merge into a single save (P1). */
+export function finalizeAndProject(rootId: string, jobs: JobStore, boards: BoardStore, sessionId: string, now: number, note: string, ok: boolean) {
+  const { finalized, projected } = finalizeAndProjectCore(rootId, jobs, boards, sessionId, now, note, ok);
   if (finalized || projected) jobs.save();
   return { finalized, projected };
 }

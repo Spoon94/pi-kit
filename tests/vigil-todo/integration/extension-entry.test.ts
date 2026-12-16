@@ -2049,3 +2049,90 @@ it("C8 clearing an id with force kills its real child and never wakes or resurre
   expect(last.tasks).toEqual([]);                             // not resurrected
   expect(h.notifications.filter((n: string) => n.includes("sleepy"))).toEqual([]);   // no wake
 });
+
+it("U2 an idle board with only parked/completed tasks mounts nothing and clears the footer", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-ext-"));
+  const b = emptyBoard();
+  b.tasks = [
+    { id: 1, subject: "done", status: "completed", statusSince: Date.now() },
+    { id: 2, subject: "waiting", status: "parked", park: { reason: "needs a decision", at: 1, from: "pending" } },
+  ];
+  b.nextId = 3;
+  const h = makeHarness(cwd, [snapshot(b)], true, "S", { hasUI: true });
+  vigilTodo(h.api);
+  await h.emit("session_start", { type: "session_start", reason: "startup" });
+  expect(h.widgetArgs.at(-1)).toBeUndefined();              // no live widget on an idle board
+  expect(h.statuses.at(-1)).toBeUndefined();                // footer clears (C2)
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(h.widgetArgs.at(-1)).toBeUndefined();
+  expect(h.statuses.at(-1)).toBeUndefined();
+});
+
+it("U2 an active board with parked tasks shows a calm count, not a warning", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-ext-"));
+  const b = emptyBoard();
+  b.tasks = [
+    { id: 1, subject: "done", status: "completed", statusSince: Date.now() },
+    { id: 2, subject: "queued", status: "pending" },
+    { id: 3, subject: "parked one", status: "parked", park: { reason: "waiting on vendor decision", at: 1, from: "pending" } },
+  ];
+  b.nextId = 4;
+  const h = makeHarness(cwd, [snapshot(b)], true, "S", { hasUI: true });
+  vigilTodo(h.api);
+  await h.emit("session_start", { type: "session_start", reason: "startup" });
+  expect(h.statuses.at(-1)).toBe("vigil ✓ 1/3 · 1 parked");
+  expect(Array.isArray(h.widgetArgs.at(-1))).toBe(true);      // live work keeps the panel mounted
+  const panel = (h.widgetArgs.at(-1) as string[]).join("\n");
+  expect(panel).toContain("└─ ⚠ 1 parked（/todos）");
+  expect(panel).not.toContain("waiting on vendor decision");  // and never the park reason
+});
+
+it("U4 the toggle reveals an idle parked board and hides it again", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-ext-"));
+  const b = emptyBoard();
+  b.tasks = [{ id: 1, subject: "parked one", status: "parked", park: { reason: "r", at: 1, from: "pending" } }];
+  b.nextId = 2;
+  const h = makeHarness(cwd, [snapshot(b)], true, "S", { hasUI: true });
+  vigilTodo(h.api);
+  await h.emit("session_start", { type: "session_start", reason: "startup" });
+  expect(h.widgetArgs.at(-1)).toBeUndefined();               // quiet by default
+  const collapseKey = Object.keys(Object.fromEntries(h.shortcuts)).find((k) => k !== "alt+h")!;
+  await h.shortcuts.get(collapseKey)!(h.ctx);
+  const revealed = h.widgetArgs.at(-1) as string[];
+  expect(Array.isArray(revealed)).toBe(true);
+  expect(revealed.join("\n")).toContain("⚠ 1 parked（/todos）");
+  await h.shortcuts.get(collapseKey)!(h.ctx);
+  expect(h.widgetArgs.at(-1)).toBeUndefined();               // and hidden again
+});
+
+it("U4 a resumed session holding only parked tasks emits zero auto-park notices", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-ext-"));
+  const b = emptyBoard();
+  b.tasks = [{ id: 1, subject: "parked one", status: "parked", park: { reason: "r", at: 1, from: "pending" } }];
+  b.nextId = 2;
+  const h = makeHarness(cwd, [snapshot(b)], true, "S", { hasUI: true });
+  vigilTodo(h.api);
+  await h.emit("session_start", { type: "session_start", reason: "resume" });
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(h.notifications.filter((n) => n.includes("auto-parked"))).toEqual([]);
+  expect(h.widgetArgs.at(-1)).toBeUndefined();
+});
+
+it("U5 a manual park emits no auto-park toast, unmounts the last active panel and clears the footer", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "vigil-ext-"));
+  const b = emptyBoard();
+  b.tasks = [{ id: 1, subject: "queued", status: "pending" }];
+  b.nextId = 2;
+  const h = makeHarness(cwd, [snapshot(b)], true, "S", { hasUI: true });
+  vigilTodo(h.api);
+  await h.emit("session_start", { type: "session_start", reason: "startup" });
+  expect(Array.isArray(h.widgetArgs.at(-1))).toBe(true);
+  expect(h.statuses.at(-1)).toBe("vigil ✓ 0/1");
+
+  const parked = await h.runTool("todo", { action: "update", id: 1, status: "parked", reason: "not now" });
+  expect(parked.isError).toBeFalsy();
+  expect(h.notifications.filter((n) => n.includes("auto-parked"))).toEqual([]);   // user did it
+  expect(h.widgetArgs.at(-1)).toBeUndefined();               // idle again: widget unmounts
+  expect(h.statuses.at(-1)).toBeUndefined();                 // footer clears
+  expect(h.sent).toEqual([]);                                // and no self-wake
+});

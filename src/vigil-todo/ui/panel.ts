@@ -16,12 +16,20 @@ export function renderStatus(state: BoardState, jobs: JobStore): string | undefi
   if (state.counters.halted) return "vigil ⏸ halted";
   const active = jobs.all().filter((j) => j.status === "running" || j.retryAt != null).length;
   if (active > 0) return `vigil ● ${active} job${active === 1 ? "" : "s"}`;
-  const parked = state.tasks.filter((t) => t.status === "parked").length;
-  if (parked > 0) return `vigil ⚠ ${parked} parked`;
   const visible = state.tasks.filter((t) => t.status !== "deleted");
   if (visible.length === 0) return undefined;
+  // A board with only historical rows (completed / parked) is idle: the footer clears (C2).
+  if (!visible.some((t) => t.status === "in_progress" || t.status === "pending")) return undefined;
   const done = visible.filter((t) => t.status === "completed").length;
-  return `vigil ✓ ${done}/${visible.length}`;
+  const parked = visible.filter((t) => t.status === "parked").length;
+  return parked > 0 ? `vigil ✓ ${done}/${visible.length} · ${parked} parked` : `vigil ✓ ${done}/${visible.length}`;
+}
+
+/** Live work worth a permanently mounted widget: anything queued, running, in backoff, or halted. */
+export function hasActiveWork(state: BoardState, jobs: JobStore): boolean {
+  if (state.counters.halted) return true;
+  if (state.tasks.some((t) => t.status === "in_progress" || t.status === "pending")) return true;
+  return jobs.all().some((j) => j.status === "running" || j.retryAt != null);
 }
 
 /** Truncate panel rows to display width (conservatively by char count) with an ellipsis; the full /todos view does not truncate. */
@@ -37,23 +45,22 @@ export function layoutRows(
 ) {
   const sum = completedSummary(state, jobs);
   const atLimit = state.counters.turnsUsed >= cfg.maxTurns;
-  // One pass over the task list for the three groups; newest-first for the parked expansion (single sort).
+  // One pass over the task list for the two rendered groups; parked tasks are only counted (§33).
   const inflight: Task[] = [];
   const pending: Task[] = [];
-  const parked: Task[] = [];
+  let parkedCount = 0;
   for (const t of state.tasks) {
     if (t.status === "in_progress") inflight.push(t);
     else if (t.status === "pending") pending.push(t);
-    else if (t.status === "parked") parked.push(t);
+    else if (t.status === "parked") parkedCount++;
   }
-  parked.sort((a, b) => b.id - a.id);
   const busySlots = jobs.all().filter((j) => j.status === "running" || j.retryAt != null).length;
   const capacityFull = busySlots >= cfg.maxConcurrentJobs;
   const stuck = pending.length > 0 && !capacityFull && wipCount(state) < cfg.wipLimit
     && selectNext(state, cfg.wipLimit, capacityFull) === undefined;
   const active = wipCount(state);
   const oversold = active > cfg.wipLimit;
-  const head = `● vigil-todo ${sum.done}/${sum.total}${parked.length ? ` · ⚠ ${parked.length} parked` : ""}`
+  const head = `● vigil-todo ${sum.done}/${sum.total}${parkedCount ? ` · ⚠ ${parkedCount} parked` : ""}`
     + `${atLimit ? ` · ⏸ turn limit reached (${state.counters.turnsUsed}/${cfg.maxTurns})` : ""}`
     + `${oversold ? ` · ⚠ WIP oversold (${active}/${cfg.wipLimit})` : ""}`
     + `${stuck ? " · ⚠ nothing actionable" : ""}`;
@@ -62,7 +69,7 @@ export function layoutRows(
   let used = 1;
 
   // Priority (§26.6): head + in_progress are guaranteed first and are never squeezed by a fixed
-  // reservation; then pending, done summary, parked expansion, and one merged tail row last.
+  // reservation; then pending, done summary, and one merged tail row last.
   // Head + at least one running row is guaranteed; extra running rows yield to the tail when tight.
   const inflightCap = inflight.length > budget - 1 ? Math.max(2, budget - 1) : Math.max(2, budget);
   let hiddenInflight = 0;
@@ -99,8 +106,8 @@ export function layoutRows(
     used++;
   }
   const rem = budget - used;
-  // The merged tail row outranks the done summary and parked expansion, but never the running rows.
-  const tailNeeded = parked.length > 0 || hiddenInflight > 0 || pending.length > rem;
+  // The merged tail row outranks the done summary, but never the running rows.
+  const tailNeeded = parkedCount > 0 || hiddenInflight > 0 || pending.length > rem;
   const tailReserve = tailNeeded && budget - used >= 1 ? 1 : 0;
   const contentRoom = Math.max(used, budget - tailReserve);
   // The done summary keeps its slot when at least one content row can also survive; a tiny
@@ -128,33 +135,17 @@ export function layoutRows(
   const showDone = sum.done > 0 && doneReserve > 0 && used < contentRoom;
   if (showDone) { rows.push(`├─ ✓ ${summaryParts.join(" · ")}`); used++; }
 
-  const parkedRows: string[] = [];
-  const foldedList: Task[] = [];
-  let avail = contentRoom - used;
-  for (const t of parked) {
-    if (avail >= 2) {
-      parkedRows.push(`├─ ⚠ #${t.id} ${sanitizeTerminalText(t.subject)}  parked`);
-      parkedRows.push(`│    └─ ${sanitizeTerminalText(t.park?.reason ?? "")}`);
-      avail -= 2;
-    } else {
-      foldedList.push(t);
-    }
-  }
-  rows.push(...parkedRows);
-
+  // Parked tasks are always a compact summary (never two rows, never a repeated reason): /todos is
+  // the full drill-down, so a stale park reason does not sit in the live widget across turns (§33).
+  const folded = parkedCount;
   let tail = "";
-  if (foldedList.length > 0 || hiddenPending > 0 || hiddenInflight > 0) {
+  if (folded > 0 || hiddenPending > 0 || hiddenInflight > 0) {
     const bits: string[] = [];
-    if (foldedList.length > 0) {
-      const pick = foldedList[0];                            // parked is newest-first
-      const reason = sanitizeTerminalText(pick.park?.reason ?? "").trim();
-      bits.push(`⚠ ${foldedList.length} parked · newest #${pick.id}${reason ? ` ${reason}` : ""}`);
-    }
+    if (folded > 0) bits.push(`⚠ ${folded} parked`);
     if (hiddenPending > 0) bits.push(`+${hiddenPending} pending`);
     if (hiddenInflight > 0) bits.push(`+${hiddenInflight} in_progress`);
     tail = `└─ ${bits.join(" · ")}`;
   }
-  const folded = foldedList.length;
 
   if (rows.length > 1 && !tail) rows[rows.length - 1] = rows[rows.length - 1].replace("├─", "└─");
   const suffix = "（/todos）";

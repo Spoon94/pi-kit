@@ -1,8 +1,24 @@
 # Changelog
 
-## [0.6.1] - Unreleased
+## [0.6.1] - 2026-12-20
 
 Refs Spoon94/skill-vault#37.
+
+### Included since the last published npm version (0.4.0)
+
+- **#31 — `relay-bg` runtime takeover:** long-running commands move to background only after the actual
+  synchronous threshold, retaining the same PID instead of restarting non-idempotent work. Short commands
+  return immediately even with a generous model timeout, and explicit timeouts remain hard deadlines.
+- **#32 — Per-job retry policy:** `bg_run` and `VigilTodoApi.startJob` support `retries`, `reverify`, and
+  `non_retryable_exit_codes` (`[]` overrides the global default). Stale workspaces only re-run a configured
+  `task.verify.command`, or the original command after explicit `reverify: true`; consuming commands should
+  use `{ retries: 0, reverify: false }`. Auto-park now kills sibling active chains, retries retain labels
+  and policy, and reverify wake reasons stay accurate.
+- **#33 — Quiet parked-task panels:** parked tasks fold into a compact count; idle boards hide the widget
+  and footer, while `/todos` and the collapse toggle retain full details. Auto-parks notify once and record
+  reverify failures even when the underlying process exits `0`.
+
+See the `[0.5.0]` and `[0.6.0]` sections below for full details and behavior changes.
 
 ### Fixed
 
